@@ -129,7 +129,7 @@ npm start
 
 ### Testing with Expo Go on Android
 1. When Expo starts, it will display a **QR code** in your terminal.
-2. Ensure your Android phone is connected to the **same Wi-Fi network** as your computer.
+2. Connect your Android phone and computer to the same phone hotspot or non-isolated Wi-Fi. Start the project with the root `start_app.bat`; it detects the computer's active Wi-Fi address and passes it to Expo.
 3. Open the **Expo Go** app on your Android phone.
 4. Tap **"Scan QR code"** and scan the QR code shown in your terminal.
 5. The Metro bundler will build the JavaScript bundle and the app will load immediately on your device.

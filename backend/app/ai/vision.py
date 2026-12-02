@@ -12,10 +12,10 @@ logger = logging.getLogger(__name__)
 
 OLLAMA_URL = os.getenv(
     "OLLAMA_URL",
-    "http://localhost:11434/api/generate"
+    "http://127.0.0.1:11434/api/generate"
 )
 
-MODEL = os.getenv("OLLAMA_MODEL", "qwen3-vl:4b")
+MODEL = os.getenv("OLLAMA_MODEL", "qwen3-vl:4b-instruct")
 
 
 def analyze_image(image_data: bytes) -> dict:
@@ -85,7 +85,7 @@ def analyze_image(image_data: bytes) -> dict:
                     "format": "json",
                     "think": False,
                     "options": {
-                        "num_predict": 768,
+                        "num_predict": 1536,
                         "num_ctx": 4096,
                         "temperature": 0,
                     },

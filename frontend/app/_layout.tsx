@@ -1,11 +1,18 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from '../src/context/AuthContext';
+import { getDraftImageUri } from '../src/services/pendingImage';
 import { colors } from '../src/theme';
 
 export default function RootLayout() {
+  useEffect(() => {
+    getDraftImageUri().catch((error) => {
+      console.error('Could not restore a saved complaint image:', error);
+    });
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>

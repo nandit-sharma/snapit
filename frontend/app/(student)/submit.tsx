@@ -32,6 +32,13 @@ import {
   FeedbackModal,
   FeedbackModalProps,
 } from '../../src/components/FeedbackModal';
+import {
+  clearDraftImageUri,
+  getDraftImageUri,
+  saveDraftImageUri,
+  setCameraActiveFlag,
+  clearCameraActiveFlag,
+} from '../../src/services/pendingImage';
 import { colors, radii, spacing, typography } from '../../src/theme';
 
 const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
@@ -92,27 +99,18 @@ export default function SubmitComplaintScreen() {
 
       const restorePendingImage = async () => {
         try {
-          const pending =
-            (await ImagePicker.getPendingResultAsync()) as any;
+          const uri = await getDraftImageUri();
 
-          if (
-            active &&
-            pending &&
-            !pending.error &&
-            !pending.canceled &&
-            Array.isArray(pending.assets) &&
-            pending.assets.length > 0
-          ) {
-            const firstAsset = pending.assets[0];
-
-            if (firstAsset?.uri) {
-              setImageUri(firstAsset.uri);
-              resetAnalysis();
-              setErrorMessage('');
-            }
+          if (active && uri) {
+            setImageUri(uri);
+            resetAnalysis();
+            setErrorMessage('');
           }
-        } catch {
-          // Ignore pending camera restoration errors
+        } catch (error) {
+          console.error('Could not restore the complaint image:', error);
+          if (active) {
+            setErrorMessage('Could not restore the selected photo. Please choose it again.');
+          }
         }
       };
 
@@ -123,6 +121,31 @@ export default function SubmitComplaintScreen() {
       };
     }, [])
   );
+
+  const selectImage = async (uri: string) => {
+    setImageUri(uri);
+    resetAnalysis();
+    setErrorMessage('');
+
+    try {
+      await saveDraftImageUri(uri);
+    } catch (error) {
+      console.error('Could not save the selected photo:', error);
+      setErrorMessage('Photo selected, but it could not be saved after an app restart.');
+    }
+  };
+
+  const removeImage = async () => {
+    setImageUri(null);
+    resetAnalysis();
+
+    try {
+      await clearDraftImageUri();
+    } catch (error) {
+      console.error('Could not clear the saved photo:', error);
+      setErrorMessage('Could not clear the saved photo. Please try again.');
+    }
+  };
 
   const resetAnalysis = () => {
     setAnalysisResult(null);
@@ -155,18 +178,19 @@ export default function SubmitComplaintScreen() {
         return;
       }
       console.log('CAMERA: launching native camera');
+      await setCameraActiveFlag();
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
-        quality: 0.7,
+        quality: 0.5,
       });
+      await clearCameraActiveFlag();
       console.log('CAMERA: returned from native camera', result);
       if (!result.canceled && result.assets?.length > 0) {
-        setImageUri(result.assets[0].uri);
-        resetAnalysis();
-        setErrorMessage('');
+        await selectImage(result.assets[0].uri);
       }
     } catch (err) {
+      await clearCameraActiveFlag();
       console.error('CAMERA ERROR:', err);
       console.warn('Camera error:', err);
 
@@ -205,9 +229,7 @@ export default function SubmitComplaintScreen() {
       });
 
       if (!result.canceled && result.assets?.length > 0) {
-        setImageUri(result.assets[0].uri);
-        resetAnalysis();
-        setErrorMessage('');
+        await selectImage(result.assets[0].uri);
       }
     } catch (err) {
       console.warn('Gallery error:', err);
@@ -424,6 +446,12 @@ export default function SubmitComplaintScreen() {
       // Support either a direct complaint response or wrapped response
       const complaint = result.complaint || result;
 
+      try {
+        await clearDraftImageUri();
+      } catch (error) {
+        console.error('Could not clear the submitted photo draft:', error);
+      }
+
       const locationLabel =
         gps.latitude !== null && gps.longitude !== null
           ? `Lat: ${gps.latitude.toFixed(4)}, Long: ${gps.longitude.toFixed(4)}`
@@ -536,10 +564,7 @@ export default function SubmitComplaintScreen() {
 
                   <TouchableOpacity
                     style={[styles.actionPill, styles.removePill]}
-                    onPress={() => {
-                      setImageUri(null);
-                      resetAnalysis();
-                    }}
+                    onPress={removeImage}
                     disabled={isAnalyzing || isSubmitting}
                   >
                     <Trash2 size={14} color="#FFFFFF" />

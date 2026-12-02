@@ -1,7 +1,6 @@
 import { UserProfile, UserRole } from '../types';
 import { isSupabaseConfigured, supabase } from './supabase';
-
-const API_URL = process.env.EXPO_PUBLIC_API_URL;
+import { apiRequest } from './api';
 
 export interface AuthResponse {
   user: UserProfile;
@@ -22,24 +21,13 @@ interface BackendUser {
 }
 
 async function fetchBackendUser(token: string): Promise<UserProfile> {
-  if (!API_URL) {
-    throw new Error('Backend API URL is not configured.');
-  }
-
-  const response = await fetch(`${API_URL.replace(/\/$/, '')}/auth/me`, {
+  const backendUser = await apiRequest<BackendUser>('/auth/me', {
     headers: {
       Accept: 'application/json',
       Authorization: `Bearer ${token}`,
     },
+    requireAuth: false,
   });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data?.detail || 'Unable to verify user with backend.');
-  }
-
-  const backendUser = data as BackendUser;
 
   if (!['student', 'admin'].includes(backendUser.role)) {
     throw new Error('Invalid user role.');

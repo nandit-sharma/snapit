@@ -1,10 +1,13 @@
 
 import { supabase } from './supabase';
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL;
+export function getBaseApiUrl(): string {
+  // Use the backend IP configured in .env
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  }
 
-if (!API_URL) {
-  console.warn('EXPO_PUBLIC_API_URL is not configured.');
+  return 'http://127.0.0.1:8000';
 }
 
 interface ApiOptions extends RequestInit {
@@ -15,11 +18,7 @@ export async function apiRequest<T>(
   endpoint: string,
   options: ApiOptions = {}
 ): Promise<T> {
-  if (!API_URL) {
-    throw new Error(
-      'Backend URL is not configured. Check your frontend .env file.'
-    );
-  }
+  const baseUrl = getBaseApiUrl();
 
   const {
     requireAuth = true,
@@ -61,9 +60,8 @@ export async function apiRequest<T>(
   }
 
   // Build request URL
-  const requestUrl = `${API_URL.replace(/\/$/, '')}${endpoint}`;
+  const requestUrl = `${baseUrl}${endpoint}`;
 
-  // Temporary debugging logs
   console.log('API REQUEST:', {
     url: requestUrl,
     method: requestOptions.method || 'GET',
@@ -81,7 +79,7 @@ export async function apiRequest<T>(
     console.error('API NETWORK ERROR:', err);
 
     throw new Error(
-      `Cannot reach backend at ${API_URL}. Make sure FastAPI is running on 0.0.0.0:8000 and your phone is connected to the same Wi-Fi network.`
+      `Cannot reach backend at ${baseUrl}. Make sure FastAPI is running on port 8000 and your phone and computer are connected to the same Wi-Fi network or phone hotspot.`
     );
   }
 

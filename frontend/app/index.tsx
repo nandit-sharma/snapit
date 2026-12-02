@@ -5,6 +5,7 @@ import { useAuth } from '../src/context/AuthContext';
 import { colors, spacing, typography, radii } from '../src/theme';
 import { ShieldCheck, GraduationCap, ArrowRight } from 'lucide-react-native';
 import { Button } from '../src/components/Button';
+import { getDraftImageUri, hasPendingCameraSession } from '../src/services/pendingImage';
 
 export default function IndexScreen() {
   const router = useRouter();
@@ -13,7 +14,24 @@ export default function IndexScreen() {
   useEffect(() => {
     if (!isLoading) {
       if (user && role === 'student') {
-        router.replace('/(student)/home');
+        (async () => {
+          try {
+            const [pendingImage, wasCameraActive] = await Promise.all([
+              getDraftImageUri(),
+              hasPendingCameraSession(),
+            ]);
+
+            if (pendingImage || wasCameraActive) {
+              console.log('[SnapIT] Found pending image or camera session, restoring submit screen');
+              router.replace('/(student)/submit');
+              return;
+            }
+          } catch (e) {
+            console.warn('[SnapIT] Error checking pending session:', e);
+          }
+
+          router.replace('/(student)/home');
+        })();
       } else if (user && role === 'admin') {
         router.replace('/(admin)/dashboard');
       }
