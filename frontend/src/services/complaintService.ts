@@ -256,4 +256,18 @@ export const complaintService = {
 
     return response.complaint;
   },
+
+  // Edit the submitted issue title and description (Admin only)
+  async updateComplaintDetails(
+    complaintId: string,
+    issueType: string,
+    description: string
+  ): Promise<Complaint> {
+    const response = await api.patch<StatusUpdateResponse>(
+      `/admin/complaints/${encodeURIComponent(complaintId)}/details`,
+      { issue_type: issueType, description }
+    );
+
+    return response.complaint;
+  },
 };

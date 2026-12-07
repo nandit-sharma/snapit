@@ -48,6 +48,17 @@ export const colors = {
   warningBg: '#FEF3C7',
   success: '#10B981',
   error: '#EF4444',
+
+  // Lost & Found Module Accents
+  teal: '#0D9488',
+  tealDark: '#0F766E',
+  tealLight: '#14B8A6',
+  tealSoft: '#CCFBF1',
+  tealBg: '#F0FDFA',
+  amber: '#D97706',
+  amberBg: '#FFFBEB',
+  indigo: '#4F46E5',
+  indigoBg: '#EEF2FF',
 };
 
 export const spacing = {

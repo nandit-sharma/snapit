@@ -51,6 +51,8 @@ export default function ComplaintDetailScreen() {
   const [complaint, setComplaint] = useState<Complaint | null>(null);
   const [loading, setLoading] = useState(true);
   const [commentText, setCommentText] = useState('');
+  const [editedIssueType, setEditedIssueType] = useState('');
+  const [editedDescription, setEditedDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -93,6 +95,8 @@ export default function ComplaintDetailScreen() {
     setLoading(true);
     const data = await complaintService.getComplaintById(id);
     setComplaint(data);
+    setEditedIssueType(data.issue_type || '');
+    setEditedDescription(data.description || '');
     setLoading(false);
   };
 
@@ -208,6 +212,27 @@ export default function ComplaintDetailScreen() {
       showToast(`Priority adjusted to ${newSev.toUpperCase()}.`, 'info');
     } catch {
       showToast('Failed to update priority.', 'error');
+    }
+  };
+
+  const handleSaveComplaintDetails = async () => {
+    if (!complaint || !editedIssueType.trim() || !editedDescription.trim()) {
+      showToast('Issue title and description are required.', 'error');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const updated = await complaintService.updateComplaintDetails(
+        complaint.id,
+        editedIssueType.trim(),
+        editedDescription.trim()
+      );
+      setComplaint(updated);
+      showToast('Complaint details updated.', 'success');
+    } catch {
+      showToast('Failed to update complaint details.', 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -453,6 +478,32 @@ export default function ComplaintDetailScreen() {
         {isAdmin ? (
           <View style={styles.adminActionCard}>
             <Text style={styles.adminActionHeader}>Admin Status & Triage Controls</Text>
+
+            <Text style={styles.controlSubLabel}>Edit Complaint Details:</Text>
+            <Input
+              label="Issue title"
+              value={editedIssueType}
+              onChangeText={setEditedIssueType}
+              maxLength={200}
+              placeholder="Issue title"
+            />
+            <Input
+              label="Description"
+              value={editedDescription}
+              onChangeText={setEditedDescription}
+              maxLength={5000}
+              multiline
+              numberOfLines={4}
+              textAlignVertical="top"
+              placeholder="Describe the issue"
+            />
+            <Button
+              title="Save Complaint Details"
+              onPress={handleSaveComplaintDetails}
+              loading={isSubmitting}
+              variant="secondary"
+              size="sm"
+            />
 
             {/* Status Change Buttons */}
             <Text style={styles.controlSubLabel}>Change Status:</Text>

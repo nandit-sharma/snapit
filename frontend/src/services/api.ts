@@ -93,7 +93,7 @@ export async function apiRequest<T>(
       responseData?.message ||
       `Request failed with status ${response.status}`;
 
-    console.error('API ERROR:', {
+    console.warn('API ERROR:', {
       status: response.status,
       url: requestUrl,
       message,

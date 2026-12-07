@@ -10,6 +10,9 @@ from PIL import Image, UnidentifiedImageError
 
 logger = logging.getLogger(__name__)
 
+_ollama_session = requests.Session()
+_ollama_session.trust_env = False
+
 OLLAMA_URL = os.getenv(
     "OLLAMA_URL",
     "http://127.0.0.1:11434/api/generate"
@@ -51,7 +54,7 @@ def analyze_image(image_data: bytes) -> dict:
 
         # Send image to Ollama
         try:
-            response = requests.post(
+            response = _ollama_session.post(
                 OLLAMA_URL,
                 json={
                     "model": MODEL,

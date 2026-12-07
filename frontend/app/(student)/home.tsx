@@ -7,9 +7,11 @@ import {
   RefreshControl,
   TouchableOpacity,
   Image,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Camera,
   Clock,
@@ -17,29 +19,95 @@ import {
   CheckCircle2,
   ChevronRight,
   ShieldAlert,
-  ShieldCheck,
-  GraduationCap,
   Sparkles,
   PhoneCall,
+  Bot,
+  Search,
+  PackageSearch,
+  PlusCircle,
+  Bell,
+  Wrench,
+  FileText,
+  Compass,
+  AlertCircle,
 } from 'lucide-react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { complaintService } from '../../src/services/complaintService';
+import { lostFoundService } from '../../src/services/lostFoundService';
+import { Complaint, LostFoundItem, LostFoundNotification } from '../../src/types';
 import { ComplaintCard } from '../../src/components/ComplaintCard';
+import { FeedbackModal } from '../../src/components/FeedbackModal';
 import { colors, radii, shadows, spacing, typography } from '../../src/theme';
+
+const SEEN_HIGH_MATCHES_KEY = '@snapit/seen-high-matches';
 
 export default function StudentHomeScreen() {
   const router = useRouter();
   const { user } = useAuth();
 
-  const [complaints, setComplaints] = useState<
-    Awaited<ReturnType<typeof complaintService.getUserComplaints>>
-  >([]);
+  const [complaints, setComplaints] = useState<Complaint[]>([]);
+  const [myItems, setMyItems] = useState<LostFoundItem[]>([]);
+  const [foundCount, setFoundCount] = useState(0);
+  const [matchCount, setMatchCount] = useState(0);
+  const [notifications, setNotifications] = useState<LostFoundNotification[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [matchPopupNotif, setMatchPopupNotif] = useState<LostFoundNotification | null>(null);
+
+  const checkHighMatchPopup = async (notifs: LostFoundNotification[]) => {
+    const highMatches = notifs.filter(
+      (n) => n.is_high_match || (n.match_percentage || 0) >= 75
+    );
+    if (highMatches.length === 0) return;
+
+    try {
+      const rawSeen = await AsyncStorage.getItem(SEEN_HIGH_MATCHES_KEY);
+      const seenIds: string[] = rawSeen ? JSON.parse(rawSeen) : [];
+      const unseen = highMatches.find((m) => !seenIds.includes(m.match_id));
+      if (unseen) {
+        setMatchPopupNotif(unseen);
+        const updated = Array.from(new Set([...seenIds, unseen.match_id])).slice(-50);
+        await AsyncStorage.setItem(SEEN_HIGH_MATCHES_KEY, JSON.stringify(updated));
+      }
+    } catch {
+      setMatchPopupNotif(highMatches[0]);
+    }
+  };
 
   const loadData = async () => {
     if (!user) return;
-    const list = await complaintService.getUserComplaints(user.id);
-    setComplaints(list);
+    setLoadError('');
+    try {
+      const [cRes, mineRes, foundRes, matchesRes] = await Promise.allSettled([
+        complaintService.getUserComplaints(user.id),
+        lostFoundService.getMyItems(),
+        lostFoundService.browseFoundItems(),
+        lostFoundService.getMyMatches(),
+      ]);
+
+      if (cRes.status === 'fulfilled') {
+        setComplaints(cRes.value);
+      } else {
+        setLoadError('Some campus data could not be refreshed. Pull down to retry.');
+      }
+      if (mineRes.status === 'fulfilled') {
+        setMyItems(mineRes.value.items || []);
+      }
+      if (foundRes.status === 'fulfilled') {
+        setFoundCount(foundRes.value.length);
+      }
+      if (matchesRes.status === 'fulfilled') {
+        setMatchCount(matchesRes.value.potential_matches.length);
+        const notifs = matchesRes.value.notifications || [];
+        setNotifications(notifs);
+        checkHighMatchPopup(notifs);
+      }
+    } catch (e: any) {
+      setLoadError(e?.message || 'Unable to load dashboard.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useFocusEffect(
@@ -54,11 +122,16 @@ export default function StudentHomeScreen() {
     setRefreshing(false);
   };
 
-  // Compute metrics
   const submittedCount = complaints.filter((c) => c.status === 'submitted').length;
-  const inProgressCount = complaints.filter((c) => c.status === 'in_progress').length;
+  const inProgressCount = complaints.filter((c) =>
+    ['in_progress', 'under_review', 'assigned'].includes(c.status)
+  ).length;
   const resolvedCount = complaints.filter((c) => c.status === 'resolved').length;
-  const recentComplaints = complaints.slice(0, 3);
+  const recentComplaints = complaints.slice(0, 2);
+
+  const openReportsCount = myItems.filter((i) =>
+    ['open', 'claimed'].includes(i.status)
+  ).length;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -68,90 +141,246 @@ export default function StudentHomeScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
         }
       >
-        {/* Welcome Header */}
-        <View style={styles.header}>
+        {/* Top Greeting Header */}
+        <View style={styles.headerCard}>
           <View style={styles.headerTextCol}>
-            <Text style={styles.greeting}>Welcome back,</Text>
-            <Text style={styles.userName}>{user?.name || 'Student'}</Text>
+            <View style={styles.brandTag}>
+              <Sparkles size={11} color="#93C5FD" />
+              <Text style={styles.brandTagText}>SNAPIT CAMPUS HUB</Text>
+            </View>
+            <Text style={styles.userName}>Hi, {user?.name?.split(' ')[0] || 'Student'}</Text>
             <Text style={styles.userMeta}>
-              {user?.rollNumber ? `${user.rollNumber} • ` : ''}{user?.department || user?.hostelBlock || 'Enrolled Student'}
+              {user?.rollNumber ? `${user.rollNumber} • ` : ''}
+              {user?.department || user?.hostelBlock || 'Campus Resident'}
             </Text>
           </View>
-          {user?.avatarUrl ? (
-            <Image source={{ uri: user.avatarUrl }} style={styles.avatar} />
-          ) : (
-            <View style={styles.avatarPlaceholder}>
-              <Text style={styles.avatarInitials}>
-                {user?.name?.charAt(0) || 'S'}
+          <TouchableOpacity onPress={() => router.push('/(student)/profile')} activeOpacity={0.8}>
+            {user?.avatarUrl ? (
+              <Image source={{ uri: user.avatarUrl }} style={styles.avatar} />
+            ) : (
+              <View style={styles.avatarPlaceholder}>
+                <Text style={styles.avatarInitials}>
+                  {user?.name?.charAt(0)?.toUpperCase() || 'S'}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {loadError ? (
+          <TouchableOpacity onPress={onRefresh} style={styles.errorBanner} activeOpacity={0.85}>
+            <AlertCircle size={16} color={colors.error} />
+            <Text style={styles.errorBannerText}>{loadError}</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* New Match Notification Banner */}
+        {notifications.length > 0 ? (
+          <TouchableOpacity
+            activeOpacity={0.88}
+            onPress={() => router.push('/lost-found/matches')}
+            style={styles.notificationCard}
+          >
+            <View style={styles.notifIconCircle}>
+              <Bell size={18} color="#FFFFFF" />
+            </View>
+            <View style={styles.notifBody}>
+              <Text style={styles.notifTitle}>
+                {notifications.length} New Potential Match{notifications.length > 1 ? 'es' : ''} Found!
+              </Text>
+              <Text style={styles.notifSub} numberOfLines={2}>
+                "{notifications[0].found_item_name}" may match your lost "{notifications[0].lost_item_name}" ({notifications[0].match_percentage}% similarity). Tap to verify.
               </Text>
             </View>
-          )}
-        </View>
+            <ChevronRight size={18} color={colors.tealDark} />
+          </TouchableOpacity>
+        ) : null}
 
-        {/* Action Hero Card */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          onPress={() => router.push('/(student)/submit')}
-          style={styles.heroCard}
-        >
-          <View style={styles.heroContent}>
-            <View style={styles.aiPill}>
-              <Sparkles size={12} color="#FFFFFF" />
-              <Text style={styles.aiPillText}>AI VISION ASSISTED</Text>
+        {/* ================================================================ */}
+        {/* SECTION 1: CAMPUS COMPLAINTS                                     */}
+        {/* ================================================================ */}
+        <View style={styles.moduleCard}>
+          <View style={styles.moduleHeader}>
+            <View style={styles.moduleTitleRow}>
+              <View style={[styles.moduleIcon, { backgroundColor: colors.primarySoft }]}>
+                <Wrench size={18} color={colors.primary} />
+              </View>
+              <View>
+                <Text style={styles.moduleTitle}>Campus Complaints</Text>
+                <Text style={styles.moduleSubtitle}>AI-routed facility & maintenance tickets</Text>
+              </View>
             </View>
-            <Text style={styles.heroTitle}>Notice an issue on campus?</Text>
-            <Text style={styles.heroSubtitle}>
-              Take a photo. Our vision AI instantly analyzes the severity, detects hazards, and routes it to the right department.
-            </Text>
-            <View style={styles.heroButton}>
-              <Camera size={18} color={colors.primary} />
-              <Text style={styles.heroButtonText}>Snap & Report Now</Text>
+            <TouchableOpacity
+              onPress={() => router.push('/(student)/complaints')}
+              style={styles.moduleLinkBtn}
+            >
+              <Text style={styles.moduleLinkText}>View All</Text>
+              <ChevronRight size={14} color={colors.primary} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Mini KPI strip */}
+          <View style={styles.kpiStrip}>
+            <View style={styles.kpiBox}>
+              <Clock size={14} color={colors.statusSubmitted} />
+              <Text style={styles.kpiValue}>{submittedCount}</Text>
+              <Text style={styles.kpiLabel}>Submitted</Text>
+            </View>
+            <View style={styles.kpiDivider} />
+            <View style={styles.kpiBox}>
+              <RefreshCw size={14} color={colors.statusInProgress} />
+              <Text style={styles.kpiValue}>{inProgressCount}</Text>
+              <Text style={styles.kpiLabel}>In Progress</Text>
+            </View>
+            <View style={styles.kpiDivider} />
+            <View style={styles.kpiBox}>
+              <CheckCircle2 size={14} color={colors.statusResolved} />
+              <Text style={styles.kpiValue}>{resolvedCount}</Text>
+              <Text style={styles.kpiLabel}>Resolved</Text>
             </View>
           </View>
-        </TouchableOpacity>
 
-        {/* Stats Row */}
-        <View style={styles.statsRow}>
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={() => router.push('/(student)/complaints')}
-            style={styles.statBox}
-          >
-            <View style={[styles.statIconBox, { backgroundColor: colors.statusSubmittedBg }]}>
-              <Clock size={16} color={colors.statusSubmitted} />
-            </View>
-            <Text style={styles.statNumber}>{submittedCount}</Text>
-            <Text style={styles.statLabel}>Submitted</Text>
-          </TouchableOpacity>
+          {/* Primary Complaint Action Grid */}
+          <View style={styles.actionGrid}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => router.push('/(student)/submit')}
+              style={[styles.actionTile, styles.actionTilePrimary]}
+            >
+              <Camera size={20} color="#FFFFFF" />
+              <Text style={styles.actionTileTitleLight}>Report an Issue</Text>
+              <Text style={styles.actionTileSubLight}>Snap photo for AI triage</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={() => router.push('/(student)/complaints')}
-            style={styles.statBox}
-          >
-            <View style={[styles.statIconBox, { backgroundColor: colors.statusInProgressBg }]}>
-              <RefreshCw size={16} color={colors.statusInProgress} />
-            </View>
-            <Text style={styles.statNumber}>{inProgressCount}</Text>
-            <Text style={styles.statLabel}>In Progress</Text>
-          </TouchableOpacity>
+            <View style={styles.actionCol}>
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => router.push('/(student)/complaints')}
+                style={styles.actionRowBtn}
+              >
+                <FileText size={16} color={colors.primary} />
+                <Text style={styles.actionRowText}>My Complaints</Text>
+                <ChevronRight size={14} color={colors.textTertiary} />
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={() => router.push('/(student)/complaints')}
-            style={styles.statBox}
-          >
-            <View style={[styles.statIconBox, { backgroundColor: colors.statusResolvedBg }]}>
-              <CheckCircle2 size={16} color={colors.statusResolved} />
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => {
+                  if (recentComplaints.length > 0) {
+                    router.push(`/complaint/${recentComplaints[0].id}` as any);
+                  } else {
+                    router.push('/(student)/complaints');
+                  }
+                }}
+                style={styles.actionRowBtn}
+              >
+                <Compass size={16} color={colors.accent} />
+                <Text style={styles.actionRowText}>Track Complaint Status</Text>
+                <ChevronRight size={14} color={colors.textTertiary} />
+              </TouchableOpacity>
             </View>
-            <Text style={styles.statNumber}>{resolvedCount}</Text>
-            <Text style={styles.statLabel}>Resolved</Text>
-          </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Recent Complaints Section */}
+        {/* ================================================================ */}
+        {/* SECTION 2: LOST & FOUND                                          */}
+        {/* ================================================================ */}
+        <View style={[styles.moduleCard, styles.lfModuleCard]}>
+          <View style={styles.moduleHeader}>
+            <View style={styles.moduleTitleRow}>
+              <View style={[styles.moduleIcon, { backgroundColor: colors.tealSoft }]}>
+                <PackageSearch size={18} color={colors.tealDark} />
+              </View>
+              <View>
+                <Text style={styles.moduleTitle}>Lost & Found</Text>
+                <Text style={styles.moduleSubtitle}>AI Chatbot, vision & semantic matching</Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => router.push('/(student)/lost-found')}
+              style={styles.moduleLinkBtn}
+            >
+              <Text style={[styles.moduleLinkText, { color: colors.tealDark }]}>Hub</Text>
+              <ChevronRight size={14} color={colors.tealDark} />
+            </TouchableOpacity>
+          </View>
+
+          {/* AI Chatbot Hero Pill */}
+          <TouchableOpacity
+            activeOpacity={0.88}
+            onPress={() => router.push('/(student)/lost-found-chat')}
+            style={styles.aiChatBanner}
+          >
+            <View style={styles.aiChatIconBox}>
+              <Bot size={22} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={styles.aiBadgeRow}>
+                <Sparkles size={11} color="#CCFBF1" />
+                <Text style={styles.aiBadgeLabel}>CONVERSATIONAL AI ASSISTANT</Text>
+              </View>
+              <Text style={styles.aiChatTitle}>AI Lost & Found Chatbot</Text>
+              <Text style={styles.aiChatSub}>
+                Say "I lost my blue bottle" or upload a found photo to auto-fill & match
+              </Text>
+            </View>
+            <ChevronRight size={20} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          {/* Quick Lost & Found 2x2 Action Grid */}
+          <View style={styles.lfGrid}>
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => router.push('/lost-found/report?type=lost')}
+              style={[styles.lfBtn, { backgroundColor: colors.amberBg, borderColor: '#FDE68A' }]}
+            >
+              <PlusCircle size={18} color={colors.amber} />
+              <Text style={[styles.lfBtnTitle, { color: '#92400E' }]}>Report Lost Item</Text>
+              <Text style={styles.lfBtnSub}>Search & match</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => router.push('/lost-found/report?type=found')}
+              style={[styles.lfBtn, { backgroundColor: colors.tealBg, borderColor: '#99F6E4' }]}
+            >
+              <Camera size={18} color={colors.tealDark} />
+              <Text style={[styles.lfBtnTitle, { color: colors.tealDark }]}>Report Found Item</Text>
+              <Text style={styles.lfBtnSub}>AI extracts details</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => router.push('/(student)/lost-found')}
+              style={styles.lfBtnNeutral}
+            >
+              <Search size={18} color={colors.primary} />
+              <Text style={styles.lfBtnTitleDark}>Browse Found Items</Text>
+              <Text style={styles.lfBtnSub}>{foundCount} active listings</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.82}
+              onPress={() => router.push('/lost-found/matches')}
+              style={styles.lfBtnNeutral}
+            >
+              <View style={styles.matchIconRow}>
+                <Sparkles size={18} color={colors.aiBadge} />
+                {matchCount > 0 ? (
+                  <View style={styles.countPill}>
+                    <Text style={styles.countPillText}>{matchCount}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.lfBtnTitleDark}>My Matches</Text>
+              <Text style={styles.lfBtnSub}>{openReportsCount} open reports</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Recent Complaints Preview */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent Tickets</Text>
+          <Text style={styles.sectionTitle}>Recent Complaint Tickets</Text>
           <TouchableOpacity
             onPress={() => router.push('/(student)/complaints')}
             style={styles.viewAllBtn}
@@ -161,11 +390,16 @@ export default function StudentHomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {recentComplaints.length === 0 ? (
+        {loading && complaints.length === 0 ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.loadingSub}>Loading your recent campus activity...</Text>
+          </View>
+        ) : recentComplaints.length === 0 ? (
           <View style={styles.emptyTickets}>
-            <Text style={styles.emptyTicketsTitle}>No active tickets found</Text>
+            <Text style={styles.emptyTicketsTitle}>No maintenance tickets yet</Text>
             <Text style={styles.emptyTicketsSub}>
-              You have not submitted any complaints yet.
+              Spot an issue on campus? Tap "Report an Issue" above to submit one in seconds.
             </Text>
           </View>
         ) : (
@@ -178,14 +412,14 @@ export default function StudentHomeScreen() {
           ))
         )}
 
-        {/* Emergency / Service Desk Contacts */}
+        {/* Emergency Helpline */}
         <View style={styles.helpdeskCard}>
           <View style={styles.helpdeskHeader}>
             <ShieldAlert size={18} color={colors.primary} />
-            <Text style={styles.helpdeskTitle}>Campus Emergency Helpline</Text>
+            <Text style={styles.helpdeskTitle}>Campus Security & Emergency Desk</Text>
           </View>
           <Text style={styles.helpdeskDesc}>
-            For gas leaks, electrical fires, or acute medical emergencies, call security control immediately:
+            For urgent safety hazards, electrical fires, or lost high-value IDs/keys handed to security:
           </Text>
           <View style={styles.phoneRow}>
             <PhoneCall size={14} color={colors.primary} />
@@ -193,6 +427,46 @@ export default function StudentHomeScreen() {
           </View>
         </View>
       </ScrollView>
+
+      {/* 75%+ Lost & Found Match Found Popup */}
+      {matchPopupNotif ? (
+        <FeedbackModal
+          visible={Boolean(matchPopupNotif)}
+          type="celebration"
+          badgeText={`${matchPopupNotif.match_percentage}% Semantic Match`}
+          title="Potential Match Found!"
+          message={
+            matchPopupNotif.notification_role === 'found_reporter'
+              ? `Your found "${matchPopupNotif.found_item_name}" strongly matches someone's lost "${matchPopupNotif.lost_item_name}".`
+              : `A found "${matchPopupNotif.found_item_name}" strongly matches your lost "${matchPopupNotif.lost_item_name}".`
+          }
+          details={[
+            { label: 'Lost Item', value: matchPopupNotif.lost_item_name },
+            { label: 'Found Item', value: matchPopupNotif.found_item_name },
+            { label: 'Similarity', value: `${matchPopupNotif.match_percentage}%` },
+          ]}
+          primaryButton={{
+            text: 'Inspect Match',
+            onPress: () => {
+              const targetId =
+                matchPopupNotif.notification_role === 'found_reporter'
+                  ? matchPopupNotif.found_item_id
+                  : matchPopupNotif.found_item_id;
+              setMatchPopupNotif(null);
+              if (matchPopupNotif.notification_role === 'found_reporter') {
+                router.push(`/lost-found/item/${targetId}` as any);
+              } else {
+                router.push('/lost-found/matches');
+              }
+            },
+          }}
+          secondaryButton={{
+            text: 'Dismiss',
+            onPress: () => setMatchPopupNotif(null),
+          }}
+          onClose={() => setMatchPopupNotif(null)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -202,170 +476,338 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-  topRoleBanner: {
-    backgroundColor: colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-  },
-  roleIdentity: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  roleIdentityText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: typography.weights.bold,
-    letterSpacing: 0.5,
-  },
-  switchRolePill: {
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 3,
-    borderRadius: radii.full,
-    gap: 4,
-  },
-  switchRolePillText: {
-    fontSize: 11,
-    fontWeight: typography.weights.bold,
-    color: colors.primaryDark,
-  },
   scrollContent: {
     padding: spacing.lg,
     paddingBottom: spacing.xxxl,
   },
-  header: {
+  headerCard: {
+    backgroundColor: colors.primaryDark,
+    borderRadius: radii.xl,
+    padding: spacing.xl,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: spacing.lg,
+    ...shadows.md,
   },
   headerTextCol: {
     flex: 1,
+    paddingRight: spacing.md,
   },
-  greeting: {
-    fontSize: typography.sizes.sm,
-    color: colors.textSecondary,
+  brandTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  brandTagText: {
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
+    color: '#93C5FD',
+    letterSpacing: 0.8,
   },
   userName: {
-    fontSize: typography.sizes.xl,
+    fontSize: typography.sizes.xxl,
     fontWeight: typography.weights.bold,
-    color: colors.textPrimary,
+    color: '#FFFFFF',
   },
   userMeta: {
     fontSize: typography.sizes.xs,
-    color: colors.textTertiary,
+    color: '#CBD5E1',
     marginTop: 2,
   },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 2,
-    borderColor: colors.primarySoft,
+    borderColor: '#60A5FA',
   },
   avatarPlaceholder: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: colors.primary,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#93C5FD',
   },
   avatarInitials: {
     color: '#FFFFFF',
     fontWeight: typography.weights.bold,
-    fontSize: typography.sizes.md,
+    fontSize: typography.sizes.lg,
   },
-  heroCard: {
-    backgroundColor: colors.primaryDark,
-    borderRadius: radii.xl,
-    padding: spacing.xl,
-    marginBottom: spacing.xl,
-    ...shadows.md,
-  },
-  heroContent: {
-    alignItems: 'flex-start',
-  },
-  aiPill: {
+  errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: radii.full,
-    gap: 4,
-    marginBottom: spacing.sm,
-  },
-  aiPillText: {
-    fontSize: 10,
-    fontWeight: typography.weights.bold,
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  heroTitle: {
-    fontSize: typography.sizes.lg + 2,
-    fontWeight: typography.weights.bold,
-    color: '#FFFFFF',
-    marginBottom: 6,
-  },
-  heroSubtitle: {
-    fontSize: typography.sizes.xs + 1,
-    color: '#CBD5E1',
-    lineHeight: 18,
-    marginBottom: spacing.lg,
-  },
-  heroButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingVertical: spacing.sm + 2,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radii.md,
-    gap: spacing.xs + 2,
-  },
-  heroButtonText: {
-    fontSize: typography.sizes.sm,
-    fontWeight: typography.weights.bold,
-    color: colors.primary,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginBottom: spacing.xl,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    padding: spacing.md,
-    borderRadius: radii.lg,
+    gap: spacing.sm,
+    backgroundColor: colors.severityCriticalBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#FECACA',
+    borderRadius: radii.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: typography.sizes.xs,
+    color: colors.error,
+    fontWeight: typography.weights.medium,
+  },
+  notificationCard: {
+    flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: colors.tealBg,
+    borderWidth: 1.5,
+    borderColor: '#5EEAD4',
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    gap: spacing.md,
+    marginBottom: spacing.lg,
     ...shadows.sm,
   },
-  statIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  notifIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.teal,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
   },
-  statNumber: {
-    fontSize: typography.sizes.lg,
+  notifBody: {
+    flex: 1,
+  },
+  notifTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.tealDark,
+  },
+  notifSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  moduleCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+    ...shadows.sm,
+  },
+  lfModuleCard: {
+    borderColor: '#CCFBF1',
+  },
+  moduleHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  moduleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+    flex: 1,
+  },
+  moduleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moduleTitle: {
+    fontSize: typography.sizes.md + 1,
     fontWeight: typography.weights.bold,
     color: colors.textPrimary,
   },
-  statLabel: {
-    fontSize: typography.sizes.xs - 1,
+  moduleSubtitle: {
+    fontSize: 11,
+    color: colors.textSecondary,
+  },
+  moduleLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceAlt,
+  },
+  moduleLinkText: {
+    fontSize: 11,
+    fontWeight: typography.weights.bold,
+    color: colors.primary,
+  },
+  kpiStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radii.md,
+    paddingVertical: spacing.sm + 2,
+    marginBottom: spacing.md,
+  },
+  kpiBox: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  kpiDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: colors.border,
+  },
+  kpiValue: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  kpiLabel: {
+    fontSize: 10,
+    color: colors.textSecondary,
+  },
+  actionGrid: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  actionTile: {
+    flex: 1,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    justifyContent: 'space-between',
+    minHeight: 96,
+  },
+  actionTilePrimary: {
+    backgroundColor: colors.primary,
+  },
+  actionTileTitleLight: {
+    fontSize: typography.sizes.sm + 1,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+    marginTop: spacing.sm,
+  },
+  actionTileSubLight: {
+    fontSize: 11,
+    color: '#DBEAFE',
+    marginTop: 2,
+  },
+  actionCol: {
+    flex: 1.25,
+    gap: spacing.sm,
+  },
+  actionRowBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  actionRowText: {
+    flex: 1,
+    fontSize: typography.sizes.xs + 1,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  aiChatBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.tealDark,
+    borderRadius: radii.lg,
+    padding: spacing.md + 2,
+    marginBottom: spacing.md,
+    ...shadows.sm,
+  },
+  aiChatIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: radii.md,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 2,
+  },
+  aiBadgeLabel: {
+    fontSize: 9,
+    fontWeight: typography.weights.bold,
+    color: '#CCFBF1',
+    letterSpacing: 0.6,
+  },
+  aiChatTitle: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+  },
+  aiChatSub: {
+    fontSize: 11,
+    color: '#CCFBF1',
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  lfGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  lfBtn: {
+    width: '48.5%',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+  },
+  lfBtnNeutral: {
+    width: '48.5%',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    padding: spacing.md,
+  },
+  lfBtnTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    marginTop: spacing.xs + 2,
+  },
+  lfBtnTitleDark: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginTop: spacing.xs + 2,
+  },
+  lfBtnSub: {
+    fontSize: 11,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  matchIconRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  countPill: {
+    backgroundColor: colors.aiBadge,
+    borderRadius: radii.full,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+  },
+  countPillText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -388,6 +830,20 @@ const styles = StyleSheet.create({
     color: colors.primaryLight,
     fontWeight: typography.weights.semibold,
   },
+  loadingCard: {
+    backgroundColor: colors.surface,
+    padding: spacing.xl,
+    borderRadius: radii.lg,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  loadingSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+  },
   emptyTickets: {
     backgroundColor: colors.surface,
     padding: spacing.xl,
@@ -395,7 +851,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: colors.border,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   emptyTicketsTitle: {
     fontSize: typography.sizes.sm,
@@ -405,7 +861,9 @@ const styles = StyleSheet.create({
   emptyTicketsSub: {
     fontSize: typography.sizes.xs,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 4,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   helpdeskCard: {
     backgroundColor: colors.surface,
@@ -413,7 +871,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radii.lg,
     padding: spacing.md,
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
   },
   helpdeskHeader: {
     flexDirection: 'row',
@@ -441,5 +899,82 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.xs,
     fontWeight: typography.weights.semibold,
     color: colors.primary,
+  },
+  sheetOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.xl + 4,
+    borderTopRightRadius: radii.xl + 4,
+    padding: spacing.xl,
+    paddingBottom: spacing.xxxl,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.xs,
+  },
+  sheetTitle: {
+    fontSize: typography.sizes.lg,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  sheetClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetSub: {
+    fontSize: typography.sizes.xs + 1,
+    color: colors.textSecondary,
+    marginBottom: spacing.lg,
+    lineHeight: 18,
+  },
+  sheetOptionPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.primary,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    ...shadows.sm,
+  },
+  sheetOptionTitleLight: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+  },
+  sheetOptionSubLight: {
+    fontSize: 11.5,
+    color: '#DBEAFE',
+    marginTop: 2,
+  },
+  sheetOptionSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+  },
+  sheetOptionTitleDark: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  sheetOptionSubDark: {
+    fontSize: 11.5,
+    color: colors.textSecondary,
+    marginTop: 2,
   },
 });

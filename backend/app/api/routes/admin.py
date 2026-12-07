@@ -26,6 +26,11 @@ class DepartmentUpdate(BaseModel):
     department_id: str
 
 
+class ComplaintDetailsUpdate(BaseModel):
+    issue_type: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=5000)
+
+
 @router.get("/complaints")
 def list_complaints(
     current_user: dict = Depends(require_roles("admin")),
@@ -126,5 +131,40 @@ def change_complaint_department(
 
     return {
         "message": "Complaint department updated",
+        "complaint": get_complaint(complaint_id),
+    }
+
+
+@router.patch("/complaints/{complaint_id}/details")
+def change_complaint_details(
+    complaint_id: str,
+    payload: ComplaintDetailsUpdate,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    issue_type = payload.issue_type.strip()
+    description = payload.description.strip()
+    if not issue_type or not description:
+        raise HTTPException(status_code=400, detail="Issue type and description are required")
+
+    existing = get_complaint(complaint_id)
+    updated = (
+        supabase.table("complaints")
+        .update({"issue_type": issue_type, "description": description})
+        .eq("id", complaint_id)
+        .execute()
+    )
+    if not updated.data:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+
+    supabase.table("complaint_updates").insert({
+        "complaint_id": complaint_id,
+        "updated_by": current_user["id"],
+        "old_status": existing["status"],
+        "new_status": existing["status"],
+        "comment": "Admin edited the issue title or description.",
+    }).execute()
+
+    return {
+        "message": "Complaint details updated",
         "complaint": get_complaint(complaint_id),
     }

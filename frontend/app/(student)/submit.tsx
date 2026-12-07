@@ -518,6 +518,8 @@ export default function SubmitComplaintScreen() {
       <Header
         title="Report Campus Issue"
         subtitle="AI-Powered Defect Identification"
+        showBack
+        onBack={() => (router.canGoBack() ? router.back() : router.replace('/(student)/home'))}
       />
 
       <KeyboardAvoidingView
@@ -651,19 +653,6 @@ export default function SubmitComplaintScreen() {
                   AI Analysis Results
                 </Text>
               </View>
-            <View style={styles.rawResponseBox}>
-              <Text style={styles.rawResponseTitle}>
-                Complete AI Response
-              </Text>
-
-              <Text selectable style={styles.rawResponseText}>
-                {JSON.stringify(
-                  analysisResult.ai_analysis ?? analysisResult,
-                  null,
-                  2
-                )}
-              </Text>
-            </View>
               <Text style={styles.editHint}>
                 Review the AI predictions. You can edit these details
                 before submitting.
@@ -813,28 +802,6 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     paddingBottom: spacing.xxxl,
   },
-  rawResponseBox: {
-  backgroundColor: '#F8FAFC',
-  borderWidth: 1,
-  borderColor: colors.border,
-  borderRadius: radii.md,
-  padding: spacing.md,
-  marginBottom: spacing.md,
-},
-
-rawResponseTitle: {
-  fontSize: typography.sizes.sm,
-  fontWeight: typography.weights.bold,
-  color: colors.textPrimary,
-  marginBottom: spacing.sm,
-},
-
-rawResponseText: {
-  fontSize: typography.sizes.xs,
-  color: colors.textSecondary,
-  lineHeight: 20,
-  fontFamily: Platform.OS === 'android' ? 'monospace' : 'Courier',
-},
   errorBox: {
     backgroundColor: colors.severityCriticalBg,
     padding: spacing.md,

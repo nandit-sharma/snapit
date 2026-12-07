@@ -16,7 +16,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <StatusBar style="light" />
+        <StatusBar style="dark" />
         <Stack
           screenOptions={{
             headerShown: false,
@@ -33,6 +33,27 @@ export default function RootLayout() {
               headerShown: false,
               gestureEnabled: true,
               fullScreenGestureEnabled: true,
+              animation: 'slide_from_right',
+            }}
+          />
+          <Stack.Screen
+            name="lost-found/report"
+            options={{
+              headerShown: false,
+              animation: 'slide_from_right',
+            }}
+          />
+          <Stack.Screen
+            name="lost-found/matches"
+            options={{
+              headerShown: false,
+              animation: 'slide_from_right',
+            }}
+          />
+          <Stack.Screen
+            name="lost-found/item/[id]"
+            options={{
+              headerShown: false,
               animation: 'slide_from_right',
             }}
           />
