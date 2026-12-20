@@ -682,19 +682,14 @@ def create_item_report(auth_user_id: str, payload: dict[str, Any]) -> dict[str, 
         except Exception:
             logger.exception("Could not mark chat_id=%s completed", chat_id)
 
-    matches: list[dict[str, Any]] = []
-    duplicate_warnings: list[dict[str, Any]] = []
-    notified_lost_matches: list[dict[str, Any]] = []
-
+    # Generate AI semantic match suggestions strictly for ADMIN review (never exposed directly to students).
     if item_type == "lost":
-        matches = _find_and_persist_matches_for_lost(saved_raw)
-        if matches:
+        suggested_matches = _find_and_persist_matches_for_lost(saved_raw)
+        if suggested_matches:
             saved_raw["status"] = "matched"
     else:
         found_intel = _find_matches_and_duplicates_for_found(saved_raw)
-        duplicate_warnings = found_intel["possible_duplicates"]
-        notified_lost_matches = found_intel["matched_lost_notifications"]
-        if duplicate_warnings:
+        if found_intel.get("possible_duplicates"):
             refreshed = (
                 supabase.table("lost_found_items")
                 .select(ITEM_PUBLIC_COLUMNS)
@@ -707,11 +702,16 @@ def create_item_report(auth_user_id: str, payload: dict[str, Any]) -> dict[str, 
 
     users_map = _fetch_users_map([auth_user_id])
     return {
-        "message": f"{item_type.capitalize()} item reported successfully",
+        "message": (
+            f"{item_type.capitalize()} item submitted securely. "
+            "Admin desk will review any AI-suggested matches before notifying the owner."
+        ),
         "item": _format_item(saved_raw, users_map, include_sensitive=True),
-        "potential_matches": matches,
-        "possible_duplicates": duplicate_warnings,
-        "notified_lost_matches": notified_lost_matches,
+        # Privacy guarantee: unapproved matches and other students' items are never returned on submit.
+        "potential_matches": [],
+        "possible_duplicates": [],
+        "notified_lost_matches": [],
+        "awaiting_admin_review": True,
     }
 
 
@@ -773,11 +773,12 @@ def list_user_items(auth_user_id: str) -> dict[str, Any]:
         lost_ids = [r["id"] for r in rows if r["item_type"] == "lost"]
         found_ids = [r["id"] for r in rows if r["item_type"] == "found"]
         if lost_ids:
+            # Students only count admin-approved matches ('confirmed').
             m_res = (
                 supabase.table("lost_found_matches")
                 .select("lost_item_id, status")
                 .in_("lost_item_id", lost_ids)
-                .neq("status", "rejected")
+                .eq("status", "confirmed")
                 .execute()
             )
             for m in (m_res.data or []):
@@ -831,6 +832,38 @@ def get_item_detail(item_id: str, current_user: dict[str, Any]) -> dict[str, Any
     claims_rows = (claims_query.order("created_at", desc=True).execute()).data or []
     has_user_claimed = len(claims_rows) > 0
 
+    # Privacy enforcement: non-admin students may ONLY access:
+    # (1) items they raised themselves,
+    # (2) a found item that an admin has explicitly approved as a match ('confirmed') for one of their lost items, or
+    # (3) an item on which they already submitted a claim.
+    if not is_admin and not is_owner and not has_user_claimed:
+        has_approved_match = False
+        if raw["item_type"] == "found":
+            my_lost = (
+                supabase.table("lost_found_items")
+                .select("id")
+                .eq("user_id", auth_uid)
+                .eq("item_type", "lost")
+                .execute()
+            ).data or []
+            my_lost_ids = [str(l["id"]) for l in my_lost]
+            if my_lost_ids:
+                approved_m = (
+                    supabase.table("lost_found_matches")
+                    .select("id")
+                    .eq("found_item_id", item_id)
+                    .in_("lost_item_id", my_lost_ids)
+                    .eq("status", "confirmed")
+                    .limit(1)
+                    .execute()
+                )
+                has_approved_match = bool(approved_m.data)
+        if not has_approved_match:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only view Lost & Found items you reported or matches approved by an admin.",
+            )
+
     users_map = _fetch_users_map([str(raw["user_id"])])
     item = _format_item(
         raw,
@@ -841,15 +874,19 @@ def get_item_detail(item_id: str, current_user: dict[str, Any]) -> dict[str, Any
 
     matches: list[dict[str, Any]] = []
     if raw["item_type"] == "lost" and (is_owner or is_admin):
-        m_res = (
+        m_query = (
             supabase.table("lost_found_matches")
             .select("*")
             .eq("lost_item_id", item_id)
-            .neq("status", "rejected")
-            .order("match_score", desc=True)
-            .execute()
         )
+        # Students ONLY see admin-approved matches ('confirmed'); admins see pending & confirmed.
+        if is_admin:
+            m_query = m_query.neq("status", "rejected")
+        else:
+            m_query = m_query.eq("status", "confirmed")
+        m_res = m_query.order("match_score", desc=True).execute()
         m_rows = m_res.data or []
+        approved_meta_map = dict((raw.get("additional_details") or {}).get("approved_matches") or {})
         found_ids = [m["found_item_id"] for m in m_rows]
         found_map: dict[str, dict[str, Any]] = {}
         if found_ids:
@@ -865,13 +902,17 @@ def get_item_detail(item_id: str, current_user: dict[str, Any]) -> dict[str, Any
                 for f in (f_res.data or [])
             }
         for m in m_rows:
+            meta = approved_meta_map.get(str(m["id"])) or {}
             matches.append(
                 {
                     **m,
                     "match_percentage": round(float(m.get("match_score") or 0) * 100),
                     "is_high_match": float(m.get("match_score") or 0) >= HIGH_MATCH_THRESHOLD,
                     "is_confirmed": m.get("status") == "confirmed",
-                    "disclaimer": "Potential AI match — verify details and initiate a claim before handover.",
+                    "admin_approved": m.get("status") == "confirmed",
+                    "approval_note": meta.get("note"),
+                    "approved_at": meta.get("approved_at"),
+                    "disclaimer": "Admin-approved match — inspect details and initiate a claim to coordinate handover.",
                     "found_item": found_map.get(str(m["found_item_id"])),
                 }
             )
@@ -924,11 +965,12 @@ def get_user_matches_and_claims(auth_user_id: str) -> dict[str, Any]:
     notifications: list[dict[str, Any]] = []
 
     if my_lost_map:
+        # Privacy enforcement: students ONLY receive matches explicitly approved by an admin ('confirmed').
         m_res = (
             supabase.table("lost_found_matches")
             .select("*")
             .in_("lost_item_id", list(my_lost_map.keys()))
-            .neq("status", "rejected")
+            .eq("status", "confirmed")
             .order("match_score", desc=True)
             .execute()
         )
@@ -959,21 +1001,25 @@ def get_user_matches_and_claims(auth_user_id: str) -> dict[str, Any]:
             if not found_item:
                 continue
             has_claim = str(found_item["id"]) in claimed_item_ids
+            approved_meta_map = dict(((lost_raw or {}).get("additional_details") or {}).get("approved_matches") or {})
+            meta = approved_meta_map.get(str(m["id"])) or {}
             score_val = float(m.get("match_score") or 0)
             entry = {
                 **m,
-                "status": "claim_initiated" if has_claim and m.get("status") == "pending" else m.get("status"),
+                "status": "claim_initiated" if has_claim else "confirmed",
                 "match_percentage": round(score_val * 100),
                 "is_high_match": score_val >= HIGH_MATCH_THRESHOLD,
-                "is_confirmed": m.get("status") == "confirmed",
-                "disclaimer": "Potential AI match — verify details and initiate a claim before handover.",
+                "is_confirmed": True,
+                "admin_approved": True,
+                "approval_note": meta.get("note"),
+                "approved_at": meta.get("approved_at"),
+                "disclaimer": "Admin-approved match — inspect details and initiate a claim to coordinate handover.",
                 "lost_item": _format_item(lost_raw, None, include_sensitive=True) if lost_raw else None,
                 "found_item": found_item,
             }
             potential_matches.append(entry)
             if (
-                m.get("status") == "pending"
-                and not has_claim
+                not has_claim
                 and lost_raw
                 and lost_raw.get("status") in ACTIVE_LOST_STATUSES
             ):
@@ -987,52 +1033,11 @@ def get_user_matches_and_claims(auth_user_id: str) -> dict[str, Any]:
                         "found_item_id": found_item["id"],
                         "found_item_name": found_item.get("item_name"),
                         "match_percentage": entry["match_percentage"],
-                        "created_at": m.get("created_at"),
+                        "created_at": meta.get("approved_at") or m.get("created_at"),
                     }
                 )
 
-    # Also notify found-item reporters when a >=75% semantic match occurs with a lost item
-    if my_found_map:
-        fm_res = (
-            supabase.table("lost_found_matches")
-            .select("*")
-            .in_("found_item_id", list(my_found_map.keys()))
-            .eq("status", "pending")
-            .order("match_score", desc=True)
-            .execute()
-        )
-        fm_rows = [r for r in (fm_res.data or []) if float(r.get("match_score") or 0) >= HIGH_MATCH_THRESHOLD]
-        lost_ids = [r["lost_item_id"] for r in fm_rows]
-        lost_lookup: dict[str, dict[str, Any]] = {}
-        if lost_ids:
-            l_res = (
-                supabase.table("lost_found_items")
-                .select(ITEM_PUBLIC_COLUMNS)
-                .in_("id", lost_ids)
-                .execute()
-            )
-            lost_lookup = {str(l["id"]): l for l in (l_res.data or [])}
-
-        for fm in fm_rows:
-            found_raw = my_found_map.get(str(fm["found_item_id"]))
-            lost_raw = lost_lookup.get(str(fm["lost_item_id"]))
-            if not found_raw or not lost_raw:
-                continue
-            if found_raw.get("status") not in ACTIVE_FOUND_STATUSES:
-                continue
-            notifications.append(
-                {
-                    "match_id": fm["id"],
-                    "notification_role": "found_reporter",
-                    "is_high_match": True,
-                    "lost_item_id": lost_raw["id"],
-                    "lost_item_name": lost_raw.get("item_name"),
-                    "found_item_id": found_raw["id"],
-                    "found_item_name": found_raw.get("item_name"),
-                    "match_percentage": round(float(fm.get("match_score") or 0) * 100),
-                    "created_at": fm.get("created_at"),
-                }
-            )
+    # Privacy enforcement: Do NOT notify found-item reporters about unapproved matches or other users' lost items.
 
     received_claims_rows: list[dict[str, Any]] = []
     if my_found_map:
@@ -1154,6 +1159,33 @@ def submit_ownership_claim(
         raise HTTPException(status_code=400, detail=f"This item is already {item['status']} and cannot be claimed")
     if str(item["user_id"]) == str(claimant_auth_id):
         raise HTTPException(status_code=400, detail="You cannot submit an ownership claim on your own found report")
+
+    # Privacy enforcement: students may only claim found items that an admin has approved & matched to their lost report.
+    my_lost = (
+        supabase.table("lost_found_items")
+        .select("id")
+        .eq("user_id", claimant_auth_id)
+        .eq("item_type", "lost")
+        .execute()
+    ).data or []
+    my_lost_ids = [str(l["id"]) for l in my_lost]
+    approved_match = None
+    if my_lost_ids:
+        am_res = (
+            supabase.table("lost_found_matches")
+            .select("id")
+            .eq("found_item_id", item_id)
+            .in_("lost_item_id", my_lost_ids)
+            .eq("status", "confirmed")
+            .limit(1)
+            .execute()
+        )
+        approved_match = am_res.data[0] if am_res.data else None
+    if not approved_match:
+        raise HTTPException(
+            status_code=403,
+            detail="Claims can only be submitted after an admin approves and sends you this match.",
+        )
 
     existing_claim = (
         supabase.table("lost_found_claims")
@@ -1282,6 +1314,8 @@ def dismiss_match(match_id: str, current_user: dict[str, Any]) -> dict[str, Any]
         raise HTTPException(status_code=404, detail="Associated lost item not found")
     if str(lost_res.data[0]["user_id"]) != auth_uid and current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to dismiss this match")
+    if current_user.get("role") != "admin" and m.get("status") != "confirmed":
+        raise HTTPException(status_code=403, detail="Only admin-approved matches can be dismissed by students")
 
     upd = (
         supabase.table("lost_found_matches")
@@ -1533,6 +1567,157 @@ def admin_verify_claim(
     }
 
 
+def admin_list_matches(status: str | None = None) -> list[dict[str, Any]]:
+    """Return AI-suggested Lost ↔ Found semantic match combinations for admin review."""
+    query = (
+        supabase.table("lost_found_matches")
+        .select("*")
+        .order("match_score", desc=True)
+        .limit(200)
+    )
+    if status and status != "all":
+        if status not in {"pending", "confirmed", "rejected"}:
+            raise HTTPException(status_code=400, detail="Invalid match status filter")
+        query = query.eq("status", status)
+
+    rows = (query.execute()).data or []
+    if not rows:
+        return []
+
+    item_ids: set[str] = set()
+    for m in rows:
+        if m.get("lost_item_id"):
+            item_ids.add(str(m["lost_item_id"]))
+        if m.get("found_item_id"):
+            item_ids.add(str(m["found_item_id"]))
+
+    items_raw: list[dict[str, Any]] = []
+    if item_ids:
+        items_raw = (
+            supabase.table("lost_found_items")
+            .select(ITEM_PUBLIC_COLUMNS)
+            .in_("id", list(item_ids))
+            .execute()
+        ).data or []
+
+    users_map = _fetch_users_map([str(i["user_id"]) for i in items_raw])
+    items_map = {
+        str(i["id"]): _format_item(i, users_map, include_sensitive=True)
+        for i in items_raw
+    }
+    raw_map = {str(i["id"]): i for i in items_raw}
+
+    result = []
+    for m in rows:
+        lost_raw = raw_map.get(str(m["lost_item_id"])) or {}
+        approved_meta = dict((lost_raw.get("additional_details") or {}).get("approved_matches") or {}).get(
+            str(m["id"])
+        ) or {}
+        score_val = float(m.get("match_score") or 0)
+        result.append(
+            {
+                **m,
+                "match_percentage": round(score_val * 100),
+                "is_high_match": score_val >= HIGH_MATCH_THRESHOLD,
+                "is_confirmed": m.get("status") == "confirmed",
+                "admin_approved": m.get("status") == "confirmed",
+                "approval_note": approved_meta.get("note"),
+                "approved_at": approved_meta.get("approved_at"),
+                "approved_by": approved_meta.get("approved_by"),
+                "disclaimer": "AI-suggested semantic combination — review before sending to student.",
+                "lost_item": items_map.get(str(m["lost_item_id"])),
+                "found_item": items_map.get(str(m["found_item_id"])),
+            }
+        )
+    return result
+
+
+def admin_review_match(
+    match_id: str,
+    decision: str,
+    note: str | None,
+    admin_auth_id: str,
+) -> dict[str, Any]:
+    """
+    Admin approves or rejects an AI-suggested Lost ↔ Found combination.
+    - approve -> status='confirmed' (sent & visible to the lost-item student owner)
+    - reject  -> status='rejected'  (stays hidden from students)
+    """
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=400, detail="Decision must be 'approve' or 'reject'")
+
+    m_res = (
+        supabase.table("lost_found_matches")
+        .select("*")
+        .eq("id", match_id)
+        .limit(1)
+        .execute()
+    )
+    if not m_res.data:
+        raise HTTPException(status_code=404, detail="Match not found")
+    match = m_res.data[0]
+
+    new_status = "confirmed" if decision == "approve" else "rejected"
+    now_iso = _utc_now_iso()
+    clean_note = (note or "").strip() or None
+
+    upd = (
+        supabase.table("lost_found_matches")
+        .update({"status": new_status})
+        .eq("id", match_id)
+        .execute()
+    )
+    updated_match = upd.data[0] if upd.data else {**match, "status": new_status}
+
+    # Audit approval metadata on the lost item without altering DB schema
+    lost_res = (
+        supabase.table("lost_found_items")
+        .select("id, additional_details")
+        .eq("id", match["lost_item_id"])
+        .limit(1)
+        .execute()
+    )
+    if lost_res.data:
+        details = dict(lost_res.data[0].get("additional_details") or {})
+        approved_map = dict(details.get("approved_matches") or {})
+        if decision == "approve":
+            approved_map[str(match_id)] = {
+                "approved_by": admin_auth_id,
+                "approved_at": now_iso,
+                "note": clean_note,
+            }
+            details["approved_matches"] = approved_map
+        else:
+            rejected_map = dict(details.get("rejected_matches") or {})
+            rejected_map[str(match_id)] = {
+                "rejected_by": admin_auth_id,
+                "rejected_at": now_iso,
+                "note": clean_note,
+            }
+            details["rejected_matches"] = rejected_map
+            approved_map.pop(str(match_id), None)
+            details["approved_matches"] = approved_map
+
+        supabase.table("lost_found_items").update(
+            {"additional_details": details, "updated_at": now_iso}
+        ).eq("id", match["lost_item_id"]).execute()
+
+    return {
+        "message": (
+            "Match approved and sent to the student who reported the lost item."
+            if decision == "approve"
+            else "Match suggestion rejected and hidden from student."
+        ),
+        "match": {
+            **updated_match,
+            "match_percentage": round(float(updated_match.get("match_score") or 0) * 100),
+            "admin_approved": new_status == "confirmed",
+            "approval_note": clean_note if decision == "approve" else None,
+            "approved_at": now_iso if decision == "approve" else None,
+        },
+    }
+
+
 def admin_get_summary() -> dict[str, int]:
     items = (
         supabase.table("lost_found_items")
@@ -1540,6 +1725,7 @@ def admin_get_summary() -> dict[str, int]:
         .execute()
     ).data or []
     claims = (supabase.table("lost_found_claims").select("status").execute()).data or []
+    matches = (supabase.table("lost_found_matches").select("status").execute()).data or []
 
     return {
         "total_items": len(items),
@@ -1553,4 +1739,6 @@ def admin_get_summary() -> dict[str, int]:
         ),
         "resolved_items": sum(1 for i in items if i["status"] in {"resolved", "closed"}),
         "pending_claims": sum(1 for c in claims if c["status"] == "pending"),
+        "pending_matches": sum(1 for m in matches if m["status"] == "pending"),
+        "approved_matches": sum(1 for m in matches if m["status"] == "confirmed"),
     }

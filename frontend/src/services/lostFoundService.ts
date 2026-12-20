@@ -280,4 +280,22 @@ export const lostFoundService = {
       note: note || null,
     });
   },
+
+  async adminListMatches(status = 'all'): Promise<LostFoundMatch[]> {
+    const res = await api.get<{ matches: LostFoundMatch[] }>(
+      `/admin/lost-found/matches?status=${encodeURIComponent(status)}`
+    );
+    return res.matches || [];
+  },
+
+  async adminReviewMatch(
+    matchId: string,
+    decision: 'approve' | 'reject',
+    note?: string
+  ): Promise<{ message: string; match: LostFoundMatch }> {
+    return api.patch(`/admin/lost-found/matches/${encodeURIComponent(matchId)}/review`, {
+      decision,
+      note: note || null,
+    });
+  },
 };

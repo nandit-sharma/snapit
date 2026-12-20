@@ -18,6 +18,7 @@ import {
   PlusCircle,
   Sparkles,
   AlertCircle,
+  ShieldCheck,
 } from 'lucide-react-native';
 import { lostFoundService } from '../../src/services/lostFoundService';
 import { LostFoundItem } from '../../src/types';
@@ -38,11 +39,12 @@ const CATEGORIES = [
   'Other',
 ];
 
+type ReportFilter = 'all' | 'lost' | 'found';
+
 export default function LostFoundHubScreen() {
   const router = useRouter();
 
-  const [tab, setTab] = useState<'browse' | 'mine'>('browse');
-  const [foundItems, setFoundItems] = useState<LostFoundItem[]>([]);
+  const [typeFilter, setTypeFilter] = useState<ReportFilter>('all');
   const [myItems, setMyItems] = useState<LostFoundItem[]>([]);
   const [matchCount, setMatchCount] = useState(0);
 
@@ -55,19 +57,14 @@ export default function LostFoundHubScreen() {
   const loadData = async () => {
     setErrorMsg('');
     try {
-      const [found, mine, matches] = await Promise.all([
-        lostFoundService.browseFoundItems({
-          search: searchQuery,
-          category: selectedCategory,
-        }),
+      const [mine, matches] = await Promise.all([
         lostFoundService.getMyItems(),
         lostFoundService.getMyMatches(),
       ]);
-      setFoundItems(found);
       setMyItems(mine.items || []);
       setMatchCount(matches.potential_matches.length);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to load Lost & Found items.');
+      setErrorMsg(err?.message || 'Unable to load your Lost & Found reports.');
     } finally {
       setLoading(false);
     }
@@ -76,7 +73,7 @@ export default function LostFoundHubScreen() {
   useFocusEffect(
     useCallback(() => {
       loadData();
-    }, [selectedCategory])
+    }, [])
   );
 
   const onRefresh = async () => {
@@ -85,44 +82,47 @@ export default function LostFoundHubScreen() {
     setRefreshing(false);
   };
 
-  const visibleList =
-    tab === 'browse'
-      ? foundItems.filter((item) => {
-          if (!searchQuery.trim()) return true;
-          const q = searchQuery.toLowerCase();
-          return (
-            item.item_name.toLowerCase().includes(q) ||
-            (item.description || '').toLowerCase().includes(q) ||
-            (item.color || '').toLowerCase().includes(q) ||
-            (item.brand || '').toLowerCase().includes(q) ||
-            (item.location || '').toLowerCase().includes(q)
-          );
-        })
-      : myItems.filter((item) => {
-          if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
-          if (!searchQuery.trim()) return true;
-          const q = searchQuery.toLowerCase();
-          return (
-            item.item_name.toLowerCase().includes(q) ||
-            (item.location || '').toLowerCase().includes(q)
-          );
-        });
+  const lostCount = myItems.filter((i) => i.item_type === 'lost').length;
+  const foundCount = myItems.filter((i) => i.item_type === 'found').length;
+
+  const visibleList = myItems.filter((item) => {
+    if (typeFilter !== 'all' && item.item_type !== typeFilter) return false;
+    if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      item.item_name.toLowerCase().includes(q) ||
+      (item.description || '').toLowerCase().includes(q) ||
+      (item.color || '').toLowerCase().includes(q) ||
+      (item.brand || '').toLowerCase().includes(q) ||
+      (item.location || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <Header
-        title="Lost & Found"
-        subtitle="Browse items, report belongings, or track matches"
+        title="My Lost & Found"
+        subtitle="Your submitted reports & admin-approved matches"
         rightAction={
           <TouchableOpacity
             onPress={() => router.push('/lost-found/matches')}
             style={styles.matchesPillBtn}
           >
             <Sparkles size={13} color="#FFFFFF" />
-            <Text style={styles.matchesPillText}>Matches ({matchCount})</Text>
+            <Text style={styles.matchesPillText}>Approved ({matchCount})</Text>
           </TouchableOpacity>
         }
       />
+
+      {/* Privacy Guarantee Notice */}
+      <View style={styles.privacyBanner}>
+        <ShieldCheck size={15} color={colors.tealDark} />
+        <Text style={styles.privacyText}>
+          For student privacy, you only see items you reported. AI-suggested matches go to the Admin Desk first and appear under{' '}
+          <Text style={{ fontWeight: '700' }}>Approved</Text> once verified.
+        </Text>
+      </View>
 
       {/* Quick Action Strip */}
       <View style={styles.quickStrip}>
@@ -135,7 +135,10 @@ export default function LostFoundHubScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.quickChip, { backgroundColor: colors.amberBg, borderWidth: 1, borderColor: '#FDE68A' }]}
+          style={[
+            styles.quickChip,
+            { backgroundColor: colors.amberBg, borderWidth: 1, borderColor: '#FDE68A' },
+          ]}
           onPress={() => router.push('/lost-found/report?type=lost')}
         >
           <PlusCircle size={14} color={colors.amber} />
@@ -143,7 +146,10 @@ export default function LostFoundHubScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.quickChip, { backgroundColor: colors.tealBg, borderWidth: 1, borderColor: '#99F6E4' }]}
+          style={[
+            styles.quickChip,
+            { backgroundColor: colors.tealBg, borderWidth: 1, borderColor: '#99F6E4' },
+          ]}
           onPress={() => router.push('/lost-found/report?type=found')}
         >
           <Camera size={14} color={colors.tealDark} />
@@ -151,23 +157,32 @@ export default function LostFoundHubScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Segmented Switcher */}
+      {/* Segmented Switcher for student's own reports */}
       <View style={styles.segmentWrap}>
         <TouchableOpacity
-          onPress={() => setTab('browse')}
-          style={[styles.segmentBtn, tab === 'browse' && styles.segmentBtnActive]}
+          onPress={() => setTypeFilter('all')}
+          style={[styles.segmentBtn, typeFilter === 'all' && styles.segmentBtnActive]}
         >
-          <Text style={[styles.segmentText, tab === 'browse' && styles.segmentTextActive]}>
-            Browse Found ({foundItems.length})
+          <Text style={[styles.segmentText, typeFilter === 'all' && styles.segmentTextActive]}>
+            All ({myItems.length})
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={() => setTab('mine')}
-          style={[styles.segmentBtn, tab === 'mine' && styles.segmentBtnActive]}
+          onPress={() => setTypeFilter('lost')}
+          style={[styles.segmentBtn, typeFilter === 'lost' && styles.segmentBtnActive]}
         >
-          <Text style={[styles.segmentText, tab === 'mine' && styles.segmentTextActive]}>
-            My Reports ({myItems.length})
+          <Text style={[styles.segmentText, typeFilter === 'lost' && styles.segmentTextActive]}>
+            My Lost ({lostCount})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => setTypeFilter('found')}
+          style={[styles.segmentBtn, typeFilter === 'found' && styles.segmentBtnActive]}
+        >
+          <Text style={[styles.segmentText, typeFilter === 'found' && styles.segmentTextActive]}>
+            My Found ({foundCount})
           </Text>
         </TouchableOpacity>
       </View>
@@ -175,7 +190,7 @@ export default function LostFoundHubScreen() {
       {/* Search + Category Chips */}
       <View style={styles.filterHeader}>
         <Input
-          placeholder="Search item, color, brand, location..."
+          placeholder="Search your reports..."
           value={searchQuery}
           onChangeText={setSearchQuery}
           leftIcon={<Search size={17} color={colors.textTertiary} />}
@@ -209,7 +224,7 @@ export default function LostFoundHubScreen() {
       {loading && !refreshing ? (
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="large" color={colors.tealDark} />
-          <Text style={styles.loadingText}>Loading Lost & Found listings...</Text>
+          <Text style={styles.loadingText}>Loading your reports...</Text>
         </View>
       ) : (
         <FlatList
@@ -223,16 +238,16 @@ export default function LostFoundHubScreen() {
           )}
           contentContainerStyle={styles.listContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.tealDark]} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[colors.tealDark]}
+            />
           }
           ListEmptyComponent={
             <EmptyState
-              title={tab === 'browse' ? 'No found items listed' : 'No reports submitted yet'}
-              description={
-                tab === 'browse'
-                  ? 'Try clearing your search or category filter, or use AI Chatbot to report a lost item.'
-                  : 'Report a lost or found item using AI Chatbot or the structured form.'
-              }
+              title="No reports submitted yet"
+              description="Report a lost or found item using the AI Chatbot or form. Our Admin Desk reviews all AI matches privately before sending them to you."
               actionTitle="Open AI Chatbot"
               onAction={() => router.push('/(student)/lost-found-chat')}
             />
@@ -255,6 +270,22 @@ const styles = StyleSheet.create({
     borderRadius: radii.full,
   },
   matchesPillText: { fontSize: 11, fontWeight: typography.weights.bold, color: '#FFFFFF' },
+  privacyBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs + 2,
+    backgroundColor: colors.tealBg,
+    borderBottomWidth: 1,
+    borderBottomColor: '#99F6E4',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  privacyText: {
+    flex: 1,
+    fontSize: 11,
+    color: colors.tealDark,
+    lineHeight: 16,
+  },
   quickStrip: {
     flexDirection: 'row',
     gap: spacing.xs + 2,
@@ -322,5 +353,5 @@ const styles = StyleSheet.create({
   errText: { flex: 1, fontSize: 12, color: colors.error },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   loadingText: { fontSize: typography.sizes.sm, color: colors.textSecondary },
-  listContent: { padding: spacing.md, paddingBottom: spacing.xxxl },
+  listContent: { padding: spacing.md, paddingBottom: 110 },
 });

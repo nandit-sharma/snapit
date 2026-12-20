@@ -82,9 +82,9 @@ export default function AdminProfileScreen() {
         <View style={styles.systemBox}>
           <Info size={16} color={colors.primaryDark} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.systemTitle}>SnapIT Backend & AI Architecture</Text>
+            <Text style={styles.systemTitle}>SnapIT Admin Console</Text>
             <Text style={styles.systemDesc}>
-              Connected in future phase to: FastAPI REST endpoints, Supabase Auth & PostgreSQL database, and local Ollama Vision model for automated damage classification.
+              Powered by FastAPI, Supabase PostgreSQL with RLS enforcement, Ollama vision & semantic matching, and Human-in-the-Loop verified analytics.
             </Text>
           </View>
         </View>

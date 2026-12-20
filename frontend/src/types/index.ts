@@ -179,6 +179,10 @@ export interface LostFoundMatch {
   match_reason: string;
   status: string;
   is_confirmed: boolean;
+  admin_approved?: boolean;
+  approval_note?: string | null;
+  approved_at?: string | null;
+  approved_by?: string | null;
   disclaimer: string;
   created_at: string;
   lost_item?: LostFoundItem | null;
@@ -219,4 +223,206 @@ export interface LostFoundAdminSummary {
   flagged_or_duplicate: number;
   resolved_items: number;
   pending_claims: number;
+  pending_matches?: number;
+  approved_matches?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Human-in-the-Loop (HITL) Feedback System Types
+// ---------------------------------------------------------------------------
+
+export type AIFeedbackRating = 'correct' | 'partially_correct' | 'incorrect';
+
+export type VerificationStatus = 'pending' | 'verified' | 'rejected';
+
+export interface OriginalAIPrediction {
+  issue?: string;
+  category?: string;
+  department_id?: string | null;
+  department_name?: string;
+  severity?: ComplaintSeverity | string;
+  description?: string;
+  confidence?: number | string | null;
+  agent_decisions?: Record<string, any> | null;
+}
+
+export interface PredictionFieldDiff {
+  original: any;
+  corrected: any;
+  original_id?: string | null;
+  corrected_id?: string | null;
+}
+
+export interface StudentCorrectionDiff {
+  edited_fields: string[];
+  changes: Record<string, PredictionFieldDiff>;
+  final: {
+    issue_type?: string;
+    department_id?: string | null;
+    department_name?: string;
+    severity?: string;
+    description?: string;
+  };
+}
+
+export interface AdminCorrection {
+  issue_type?: string;
+  department_id?: string;
+  department_name?: string;
+  severity?: ComplaintSeverity;
+  description?: string;
+  notes?: string;
+}
+
+export interface AIFeedback {
+  id: string;
+  complaint_id: string;
+  user_id: string;
+  original_prediction: OriginalAIPrediction;
+  student_correction?: StudentCorrectionDiff | null;
+  admin_correction?: AdminCorrection | null;
+  feedback_rating?: AIFeedbackRating | null;
+  feedback_comment?: string | null;
+  model_name?: string | null;
+  inference_time_ms?: number | null;
+  verification_status: VerificationStatus;
+  verified_by?: string | null;
+  verified_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  // Hydrated fields (admin listings)
+  student_name?: string | null;
+  student_email?: string | null;
+  verifier_name?: string | null;
+  complaint?: {
+    id: string;
+    issue_type: string;
+    description: string;
+    severity: ComplaintSeverity;
+    status: ComplaintStatus;
+    department_id: string;
+    department_name?: string;
+    image_url?: string;
+    created_at?: string;
+  } | null;
+}
+
+export interface ResolutionFeedback {
+  id: string;
+  complaint_id: string;
+  user_id: string;
+  rating: number;
+  comment?: string | null;
+  issue_resolved: boolean;
+  created_at: string;
+  updated_at: string;
+  // Hydrated fields (admin listings)
+  student_name?: string | null;
+  student_email?: string | null;
+  complaint?: {
+    id: string;
+    issue_type: string;
+    department_id: string;
+    department_name?: string;
+    severity: ComplaintSeverity;
+    status: ComplaintStatus;
+  } | null;
+}
+
+export interface LostFoundFeedback {
+  id: string;
+  match_id: string;
+  user_id: string;
+  is_correct_match: boolean;
+  feedback_comment?: string | null;
+  original_match_score?: number | null;
+  verification_status: VerificationStatus;
+  verified_by?: string | null;
+  verified_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  // Hydrated fields (admin listings)
+  student_name?: string | null;
+  student_email?: string | null;
+  verifier_name?: string | null;
+  match?: {
+    id: string;
+    match_score?: number | null;
+    match_reason?: string | null;
+    status?: string | null;
+    lost_item?: Partial<LostFoundItem> | null;
+    found_item?: Partial<LostFoundItem> | null;
+  } | null;
+}
+
+export interface AccuracyMetric {
+  percentage: number | null;
+  correct: number;
+  total: number;
+  status: 'sufficient' | 'low_sample' | 'insufficient_data';
+  low_sample: boolean;
+}
+
+export interface FeedbackAnalytics {
+  generated_at: string;
+  accuracy_basis: string;
+  min_confident_sample_size: number;
+  ai_feedback_counts: {
+    total: number;
+    pending: number;
+    verified: number;
+    rejected: number;
+    with_student_corrections: number;
+    with_admin_corrections: number;
+  };
+  lost_found_feedback_counts: {
+    total: number;
+    pending: number;
+    verified: number;
+    rejected: number;
+  };
+  classification_accuracy: AccuracyMetric;
+  department_routing_accuracy: AccuracyMetric;
+  severity_accuracy: AccuracyMetric;
+  match_precision: AccuracyMetric;
+  inference_time: {
+    avg_ms: number | null;
+    median_ms: number | null;
+    min_ms: number | null;
+    max_ms: number | null;
+    sample_count: number;
+    status: 'sufficient' | 'low_sample' | 'insufficient_data';
+  };
+  student_satisfaction: {
+    avg_rating: number | null;
+    response_count: number;
+    issue_resolved_count: number;
+    issue_resolved_pct: number | null;
+    star_distribution: Record<string, number>;
+    status: 'sufficient' | 'low_sample' | 'insufficient_data';
+  };
+  rating_distribution_verified: {
+    correct: number;
+    partially_correct: number;
+    incorrect: number;
+    unrated: number;
+  };
+  rating_distribution_all: {
+    correct: number;
+    partially_correct: number;
+    incorrect: number;
+    unrated: number;
+  };
+  department_accuracy: Array<{
+    department: string;
+    correct: number;
+    total: number;
+    accuracy_pct: number | null;
+  }>;
+  match_score_breakdown: Array<{
+    label: string;
+    correct: number;
+    total: number;
+    precision_pct: number | null;
+  }>;
 }

@@ -180,7 +180,7 @@ def browse_found_items(
     category: Optional[str] = Query(default=None),
     color: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_roles("admin")),
 ):
     items = lost_found_service.list_found_items(
         search=search,
@@ -212,7 +212,7 @@ def get_item(
 @router.post("/items/{item_id}/match")
 async def rerun_matching(
     item_id: str,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_roles("admin")),
 ):
     matches = await run_in_threadpool(
         lost_found_service.refresh_matches_for_lost_item,

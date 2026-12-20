@@ -38,7 +38,7 @@ export default function IndexScreen() {
           router.replace('/(student)/home');
         })();
       } else if (user && role === 'admin') {
-        router.replace('/(admin)/dashboard');
+        router.replace('/(admin)/analytics');
       }
     }
   }, [user, role, isLoading]);

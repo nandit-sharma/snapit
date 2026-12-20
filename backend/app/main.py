@@ -7,6 +7,10 @@ from app.api.routes.users import router as users_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.lost_found import router as lost_found_router
 from app.api.routes.lost_found_admin import router as lost_found_admin_router
+from app.api.routes.feedback import (
+    feedback_router,
+    admin_feedback_router,
+)
 
 app = FastAPI(title="Smart Campus API")
 app.add_middleware(
@@ -22,6 +26,8 @@ app.include_router(users_router)
 app.include_router(auth_router)
 app.include_router(lost_found_router)
 app.include_router(lost_found_admin_router)
+app.include_router(feedback_router)
+app.include_router(admin_feedback_router)
 
 @app.get("/")
 def root():

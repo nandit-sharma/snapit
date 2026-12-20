@@ -38,7 +38,7 @@ export default function AdminLoginScreen() {
 
     try {
       await loginAdmin(email, password);
-      router.replace('/(admin)/dashboard');
+      router.replace('/(admin)/analytics');
     } catch (err: any) {
       setErrorMessage(err.message || 'Admin authentication failed.');
     }

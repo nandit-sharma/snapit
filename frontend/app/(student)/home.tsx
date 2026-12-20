@@ -47,7 +47,6 @@ export default function StudentHomeScreen() {
 
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [myItems, setMyItems] = useState<LostFoundItem[]>([]);
-  const [foundCount, setFoundCount] = useState(0);
   const [matchCount, setMatchCount] = useState(0);
   const [notifications, setNotifications] = useState<LostFoundNotification[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,10 +78,9 @@ export default function StudentHomeScreen() {
     if (!user) return;
     setLoadError('');
     try {
-      const [cRes, mineRes, foundRes, matchesRes] = await Promise.allSettled([
+      const [cRes, mineRes, matchesRes] = await Promise.allSettled([
         complaintService.getUserComplaints(user.id),
         lostFoundService.getMyItems(),
-        lostFoundService.browseFoundItems(),
         lostFoundService.getMyMatches(),
       ]);
 
@@ -93,9 +91,6 @@ export default function StudentHomeScreen() {
       }
       if (mineRes.status === 'fulfilled') {
         setMyItems(mineRes.value.items || []);
-      }
-      if (foundRes.status === 'fulfilled') {
-        setFoundCount(foundRes.value.length);
       }
       if (matchesRes.status === 'fulfilled') {
         setMatchCount(matchesRes.value.potential_matches.length);
@@ -186,10 +181,10 @@ export default function StudentHomeScreen() {
             </View>
             <View style={styles.notifBody}>
               <Text style={styles.notifTitle}>
-                {notifications.length} New Potential Match{notifications.length > 1 ? 'es' : ''} Found!
+                {notifications.length} Admin-Approved Match{notifications.length > 1 ? 'es' : ''} Ready!
               </Text>
               <Text style={styles.notifSub} numberOfLines={2}>
-                "{notifications[0].found_item_name}" may match your lost "{notifications[0].lost_item_name}" ({notifications[0].match_percentage}% similarity). Tap to verify.
+                Admin verified "{notifications[0].found_item_name}" as a potential match for your lost "{notifications[0].lost_item_name}" ({notifications[0].match_percentage}%). Tap to inspect.
               </Text>
             </View>
             <ChevronRight size={18} color={colors.tealDark} />
@@ -355,8 +350,8 @@ export default function StudentHomeScreen() {
               style={styles.lfBtnNeutral}
             >
               <Search size={18} color={colors.primary} />
-              <Text style={styles.lfBtnTitleDark}>Browse Found Items</Text>
-              <Text style={styles.lfBtnSub}>{foundCount} active listings</Text>
+              <Text style={styles.lfBtnTitleDark}>My Reports</Text>
+              <Text style={styles.lfBtnSub}>{myItems.length} raised by you</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -372,7 +367,7 @@ export default function StudentHomeScreen() {
                   </View>
                 ) : null}
               </View>
-              <Text style={styles.lfBtnTitleDark}>My Matches</Text>
+              <Text style={styles.lfBtnTitleDark}>Approved Matches</Text>
               <Text style={styles.lfBtnSub}>{openReportsCount} open reports</Text>
             </TouchableOpacity>
           </View>
@@ -478,7 +473,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: spacing.lg,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: 110,
   },
   headerCard: {
     backgroundColor: colors.primaryDark,

@@ -211,59 +211,27 @@ export default function ReportLostFoundScreen() {
 
       await saveLostFoundReportImage(null);
 
-      const matchCount = res.potential_matches?.length || 0;
-      const dupCount = res.possible_duplicates?.length || 0;
-      const notifCount = res.notified_lost_matches?.length || 0;
-      const highLostMatch = (res.potential_matches || []).find(
-        (m) => m.is_high_match || (m.match_percentage || 0) >= 75
-      );
-      const highFoundNotif = (res.notified_lost_matches || []).find(
-        (n) => n.is_high_match || (n.match_percentage || 0) >= 75
-      );
-      const hasHighMatch = Boolean(highLostMatch || highFoundNotif);
-
       const msg =
         itemType === 'lost'
-          ? matchCount > 0
-            ? `AI found ${matchCount} potential match${matchCount > 1 ? 'es' : ''} in existing found listings!`
-            : 'Your lost item report is active. AI will notify you if a matching item is found.'
-          : notifCount > 0
-          ? `Found item posted! ${notifCount} matching lost report${notifCount > 1 ? 's' : ''} matched and notified.`
-          : 'Found item posted successfully with AI embedding for matching.';
+          ? 'Your lost item report has been submitted privately to the Admin Desk. AI will compute potential semantic matches for admin review, and you will be notified once an admin approves a match.'
+          : 'Your found item report has been submitted privately to the Admin Desk. AI will suggest matching lost reports to the admin for verification before contacting the owner.';
 
       setFeedbackModal({
         visible: true,
-        type: hasHighMatch ? 'celebration' : dupCount > 0 ? 'warning' : 'celebration',
-        title: hasHighMatch
-          ? '75%+ Match Found!'
-          : itemType === 'lost'
-          ? 'Lost Item Reported'
-          : 'Found Item Posted',
-        badgeText: highLostMatch
-          ? `${highLostMatch.match_percentage}% Semantic Match`
-          : highFoundNotif
-          ? `${highFoundNotif.match_percentage}% Match Notified`
-          : dupCount > 0
-          ? 'Possible Duplicate Flagged'
-          : 'AI Indexed',
-        message: dupCount > 0 ? `${msg}\n\nNote: Similar found item already exists.` : msg,
+        type: 'success',
+        title: itemType === 'lost' ? 'Lost Item Submitted' : 'Found Item Submitted',
+        badgeText: 'Sent for Admin Review',
+        message: msg,
         details: [
           { label: 'Item', value: res.item.item_name },
           { label: 'Location', value: res.item.location, icon: 'location' },
-          {
-            label: itemType === 'lost' ? 'Potential Matches' : 'Notified Owners',
-            value: String(itemType === 'lost' ? matchCount : notifCount),
-          },
+          { label: 'Privacy', value: 'Visible only to you & Admin' },
         ],
         primaryButton: {
-          text: itemType === 'lost' && matchCount > 0 ? 'View Potential Matches' : 'View Listing',
+          text: 'View My Report',
           onPress: () => {
             setFeedbackModal(null);
-            if (itemType === 'lost' && matchCount > 0) {
-              router.replace('/lost-found/matches');
-            } else {
-              router.replace(`/lost-found/item/${res.item.id}` as any);
-            }
+            router.replace(`/lost-found/item/${res.item.id}` as any);
           },
         },
         secondaryButton: {

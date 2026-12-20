@@ -1,5 +1,6 @@
 
 import logging
+import time
 import uuid
 
 from fastapi import (
@@ -14,11 +15,18 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies import get_current_user, require_roles
 from app.database.database import supabase
-from app.ai.vision import analyze_image
+from app.ai.vision import MODEL as VISION_MODEL, analyze_image
 from app.agent.agent import process_complaint
 from app.services.complaint_service import (
     get_complaint,
     get_complaint_history,
+)
+from app.services.feedback_service import (
+    VALID_FEEDBACK_RATINGS,
+    build_original_prediction,
+    create_analysis_token,
+    record_ai_feedback_on_submit,
+    verify_analysis_token,
 )
 
 logger = logging.getLogger(__name__)
@@ -146,7 +154,7 @@ def create_complaint(
         # Verify that the selected department exists.
         department = (
             supabase.table("departments")
-            .select("id")
+            .select("id, name")
             .eq("id", complaint_data["department_id"])
             .limit(1)
             .execute()
@@ -157,6 +165,72 @@ def create_complaint(
                 status_code=400,
                 detail="Selected department does not exist",
             )
+
+        # Validate optional HITL feedback fields BEFORE inserting complaint
+        raw_feedback = complaint.get("ai_feedback")
+        feedback_rating = None
+        feedback_comment = None
+        if raw_feedback is not None:
+            if not isinstance(raw_feedback, dict):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid ai_feedback payload",
+                )
+            raw_rating = raw_feedback.get("feedback_rating")
+            if raw_rating is not None and str(raw_rating).strip() != "":
+                candidate_rating = str(raw_rating).strip().lower()
+                if candidate_rating not in VALID_FEEDBACK_RATINGS:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid feedback_rating. Use correct, partially_correct, or incorrect.",
+                    )
+                feedback_rating = candidate_rating
+            raw_comment = raw_feedback.get("feedback_comment")
+            if raw_comment is not None:
+                feedback_comment = str(raw_comment).strip() or None
+                if feedback_comment and len(feedback_comment) > 1500:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="feedback_comment must be 1500 characters or fewer",
+                    )
+
+        # Verify server-signed AI analysis token when supplied (prevents tampering)
+        analysis_token = complaint.get("analysis_token")
+        model_name = VISION_MODEL
+        inference_time_ms = None
+        if analysis_token:
+            token_payload = verify_analysis_token(
+                token=analysis_token,
+                expected_user_id=str(current_user["id"]),
+                expected_image_url=str(complaint_data["image_url"]),
+            )
+            original_prediction = token_payload["original_prediction"]
+            model_name = token_payload.get("model_name") or VISION_MODEL
+            inference_time_ms = token_payload.get("inference_time_ms")
+        else:
+            # Legacy compatibility path without token: derive from provided ai_analysis
+            # without trusting any client-supplied _hitl_meta, model_name, or inference_time_ms.
+            sanitized_ai = {
+                k: v for k, v in complaint_data["ai_analysis"].items() if k != "_hitl_meta"
+            }
+            complaint_data["ai_analysis"] = sanitized_ai
+            original_prediction = build_original_prediction(
+                sanitized_ai,
+                department_id=None,
+                department_name=sanitized_ai.get("category") or department.data[0]["name"],
+            )
+
+        # Store tamper-checked HITL metadata inside complaint.ai_analysis
+        complaint_ai_copy = {
+            k: v for k, v in complaint_data["ai_analysis"].items() if k != "_hitl_meta"
+        }
+        complaint_ai_copy["_hitl_meta"] = {
+            "original_prediction": original_prediction,
+            "model_name": model_name,
+            "inference_time_ms": inference_time_ms,
+            "token_verified": bool(analysis_token),
+        }
+        complaint_data["ai_analysis"] = complaint_ai_copy
 
         complaint_data["severity"] = severity
         complaint_data["user_id"] = current_user["id"]
@@ -176,9 +250,30 @@ def create_complaint(
 
         saved_complaint = get_complaint(response.data[0]["id"])
 
+        # Automatically capture original prediction + student correction diff
+        saved_feedback = None
+        try:
+            saved_feedback = record_ai_feedback_on_submit(
+                complaint=saved_complaint,
+                user_id=str(current_user["id"]),
+                original_prediction=original_prediction,
+                model_name=model_name,
+                inference_time_ms=inference_time_ms,
+                feedback_rating=feedback_rating,
+                feedback_comment=feedback_comment,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception(
+                "Complaint %s saved, but failed to record initial ai_feedback",
+                saved_complaint["id"],
+            )
+
         return {
             "message": "Complaint submitted successfully",
             "complaint": saved_complaint,
+            "ai_feedback": saved_feedback,
         }
 
     except HTTPException:
@@ -252,10 +347,9 @@ async def analyze_complaint_image(
         ).get_public_url(file_path)
 
         # Run vision analysis and agent processing outside the async event loop.
-        
-        # Run vision analysis and agent processing outside the async event loop.
         def run_ai_pipeline():
             logger.info("STEP 1: Starting Ollama vision analysis")
+            t0 = time.perf_counter()
 
             vision_result = analyze_image(file_data)
 
@@ -268,12 +362,12 @@ async def analyze_complaint_image(
 
             processed_result = process_complaint(vision_result)
 
-            logger.info("STEP 4: Agent processing completed")
+            elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
+            logger.info("STEP 4: Agent processing completed in %d ms", elapsed_ms)
 
-            return processed_result
+            return processed_result, elapsed_ms
 
-        ai_analysis = await run_in_threadpool(run_ai_pipeline)
-
+        ai_analysis, inference_time_ms = await run_in_threadpool(run_ai_pipeline)
 
         # Resolve the AI-recommended department.
         department_name = ai_analysis.get(
@@ -282,12 +376,40 @@ async def analyze_complaint_image(
         )
 
         department_id = get_department_id(department_name)
+        dept_row = (
+            supabase.table("departments")
+            .select("name")
+            .eq("id", department_id)
+            .limit(1)
+            .execute()
+        )
+        resolved_department_name = (
+            dept_row.data[0]["name"] if dept_row.data else department_name
+        )
+
+        original_prediction = build_original_prediction(
+            ai_analysis,
+            department_id=department_id,
+            department_name=resolved_department_name,
+        )
+        analysis_token = create_analysis_token(
+            user_id=str(current_user["id"]),
+            image_url=image_url,
+            original_prediction=original_prediction,
+            model_name=VISION_MODEL,
+            inference_time_ms=inference_time_ms,
+        )
 
         return {
             "message": "Image analyzed successfully",
             "image_url": image_url,
             "department_id": department_id,
+            "department_name": resolved_department_name,
             "ai_analysis": ai_analysis,
+            "original_prediction": original_prediction,
+            "model_name": VISION_MODEL,
+            "inference_time_ms": inference_time_ms,
+            "analysis_token": analysis_token,
         }
 
     except HTTPException:

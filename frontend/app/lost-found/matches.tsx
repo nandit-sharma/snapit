@@ -24,9 +24,17 @@ import {
   AlertCircle,
   Package,
   PhoneCall,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react-native';
 import { lostFoundService } from '../../src/services/lostFoundService';
-import { LostFoundClaim, LostFoundMatch, LostFoundNotification } from '../../src/types';
+import { feedbackService } from '../../src/services/feedbackService';
+import {
+  LostFoundClaim,
+  LostFoundFeedback,
+  LostFoundMatch,
+  LostFoundNotification,
+} from '../../src/types';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
@@ -50,17 +58,67 @@ export default function MyMatchesScreen() {
   const [claimContact, setClaimContact] = useState('');
   const [submittingClaim, setSubmittingClaim] = useState(false);
 
+  // Match feedback state
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, LostFoundFeedback>>({});
+  const [feedbackTarget, setFeedbackTarget] = useState<{
+    match: LostFoundMatch;
+    isCorrect: boolean;
+  } | null>(null);
+  const [matchFeedbackComment, setMatchFeedbackComment] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+
   const loadData = async () => {
     try {
-      const res = await lostFoundService.getMyMatches();
+      const [res, myFeedback] = await Promise.all([
+        lostFoundService.getMyMatches(),
+        feedbackService.getMyLostFoundFeedback().catch(() => []),
+      ]);
       setMatches(res.potential_matches || []);
       setNotifications(res.notifications || []);
       setMyClaims(res.my_claims || []);
       setIncomingClaims(res.incoming_claims || []);
+      const map: Record<string, LostFoundFeedback> = {};
+      for (const fb of myFeedback) {
+        map[fb.match_id] = fb;
+      }
+      setFeedbackMap(map);
     } catch (err: any) {
       Alert.alert('Load Error', err?.message || 'Could not load matches.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleOpenMatchFeedback = (match: LostFoundMatch, isCorrect: boolean) => {
+    const existing = feedbackMap[match.id];
+    if (existing && (existing.verification_status === 'verified' || existing.verification_status === 'rejected')) {
+      Alert.alert('Already Reviewed', 'An admin has already verified this match feedback.');
+      return;
+    }
+    setMatchFeedbackComment(existing?.feedback_comment || '');
+    setFeedbackTarget({ match, isCorrect });
+  };
+
+  const handleSubmitMatchFeedback = async () => {
+    if (!feedbackTarget) return;
+    setSubmittingFeedback(true);
+    try {
+      const saved = await feedbackService.submitLostFoundFeedback({
+        match_id: feedbackTarget.match.id,
+        is_correct_match: feedbackTarget.isCorrect,
+        feedback_comment: matchFeedbackComment.trim() || null,
+      });
+      setFeedbackMap((prev) => ({ ...prev, [saved.match_id]: saved }));
+      setFeedbackTarget(null);
+      setMatchFeedbackComment('');
+      Alert.alert(
+        'Feedback Recorded',
+        'Thank you! Your match accuracy feedback has been submitted for admin verification.'
+      );
+    } catch (err: any) {
+      Alert.alert('Feedback Error', err?.message || 'Could not submit match feedback.');
+    } finally {
+      setSubmittingFeedback(false);
     }
   };
 
@@ -177,7 +235,7 @@ export default function MyMatchesScreen() {
               <View style={styles.disclaimerBanner}>
                 <AlertCircle size={16} color={colors.aiBadge} />
                 <Text style={styles.disclaimerText}>
-                  AI matches are potential candidates only — never confirmed automatically. Inspect the photo and initiate a claim to verify ownership.
+                  Only matches reviewed and approved by the Admin Desk appear here. Inspect the item, rate the match accuracy, and initiate a claim if it belongs to you.
                 </Text>
               </View>
 
@@ -192,9 +250,9 @@ export default function MyMatchesScreen() {
 
               {matches.length === 0 ? (
                 <EmptyState
-                  title="No potential matches yet"
-                  description="When found items resemble your lost reports via semantic or visual features, ranked candidates will appear here."
-                  actionTitle="Browse Found Items"
+                  title="No approved matches yet"
+                  description="AI-suggested matches are reviewed privately by the Admin Desk first. When an admin approves a match for your lost item, it will appear here."
+                  actionTitle="View My Reports"
                   onAction={() => router.push('/(student)/lost-found')}
                 />
               ) : (
@@ -254,6 +312,100 @@ export default function MyMatchesScreen() {
                         <Text style={styles.reasonLabel}>Why AI ranked this:</Text>
                         <Text style={styles.reasonText}>{m.match_reason}</Text>
                       </View>
+
+                      {/* HITL Match Accuracy Feedback */}
+                      {(() => {
+                        const existingFb = feedbackMap[m.id];
+                        const locked =
+                          existingFb &&
+                          (existingFb.verification_status === 'verified' ||
+                            existingFb.verification_status === 'rejected');
+                        return (
+                          <View style={styles.fbRowWrap}>
+                            <View style={styles.fbHeaderLine}>
+                              <Text style={styles.fbPromptText}>Is this AI match accurate?</Text>
+                              {existingFb ? (
+                                <View
+                                  style={[
+                                    styles.fbStatusPill,
+                                    existingFb.verification_status === 'verified'
+                                      ? { backgroundColor: colors.statusResolvedBg }
+                                      : existingFb.verification_status === 'rejected'
+                                      ? { backgroundColor: colors.statusRejectedBg }
+                                      : { backgroundColor: colors.amberBg },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.fbStatusPillText,
+                                      existingFb.verification_status === 'verified'
+                                        ? { color: colors.statusResolved }
+                                        : existingFb.verification_status === 'rejected'
+                                        ? { color: colors.statusRejected }
+                                        : { color: colors.amber },
+                                    ]}
+                                  >
+                                    {existingFb.is_correct_match ? 'Correct' : 'Incorrect'} ·{' '}
+                                    {existingFb.verification_status.toUpperCase()}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            {!locked ? (
+                              <View style={styles.fbBtnPair}>
+                                <TouchableOpacity
+                                  onPress={() => handleOpenMatchFeedback(m, true)}
+                                  style={[
+                                    styles.fbChoiceBtn,
+                                    existingFb?.is_correct_match === true && styles.fbChoiceCorrect,
+                                  ]}
+                                >
+                                  <ThumbsUp
+                                    size={13}
+                                    color={
+                                      existingFb?.is_correct_match === true
+                                        ? '#FFFFFF'
+                                        : colors.statusResolved
+                                    }
+                                  />
+                                  <Text
+                                    style={[
+                                      styles.fbChoiceText,
+                                      existingFb?.is_correct_match === true && { color: '#FFFFFF' },
+                                    ]}
+                                  >
+                                    Correct Match
+                                  </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  onPress={() => handleOpenMatchFeedback(m, false)}
+                                  style={[
+                                    styles.fbChoiceBtn,
+                                    existingFb?.is_correct_match === false && styles.fbChoiceIncorrect,
+                                  ]}
+                                >
+                                  <ThumbsDown
+                                    size={13}
+                                    color={
+                                      existingFb?.is_correct_match === false
+                                        ? '#FFFFFF'
+                                        : colors.statusRejected
+                                    }
+                                  />
+                                  <Text
+                                    style={[
+                                      styles.fbChoiceText,
+                                      existingFb?.is_correct_match === false && { color: '#FFFFFF' },
+                                    ]}
+                                  >
+                                    Incorrect Match
+                                  </Text>
+                                </TouchableOpacity>
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })()}
 
                       <View style={styles.cardActions}>
                         <TouchableOpacity
@@ -403,6 +555,53 @@ export default function MyMatchesScreen() {
               loading={submittingClaim}
               icon={<ShieldCheck size={17} color="#FFFFFF" />}
               style={{ backgroundColor: colors.tealDark }}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Match Feedback Modal */}
+      <Modal
+        visible={Boolean(feedbackTarget)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFeedbackTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {feedbackTarget?.isCorrect ? 'Confirm Correct Match' : 'Report Incorrect Match'}
+              </Text>
+              <TouchableOpacity onPress={() => setFeedbackTarget(null)}>
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalSub}>
+              {feedbackTarget?.isCorrect
+                ? `Help verify that "${feedbackTarget?.match.found_item?.item_name}" accurately matches your lost item.`
+                : `Tell us why "${feedbackTarget?.match.found_item?.item_name}" is not a match (optional).`}
+            </Text>
+            <TextInput
+              value={matchFeedbackComment}
+              onChangeText={setMatchFeedbackComment}
+              placeholder="Optional comment (e.g. different brand, color, or location)..."
+              multiline
+              maxLength={1500}
+              textAlignVertical="top"
+              style={styles.claimInput}
+            />
+            <Button
+              title={
+                feedbackTarget?.isCorrect ? 'Submit as Correct Match' : 'Submit as Incorrect Match'
+              }
+              onPress={handleSubmitMatchFeedback}
+              loading={submittingFeedback}
+              style={{
+                backgroundColor: feedbackTarget?.isCorrect
+                  ? colors.statusResolved
+                  : colors.statusRejected,
+              }}
             />
           </View>
         </View>
@@ -591,5 +790,61 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: typography.weights.bold,
     color: colors.tealDark,
+  },
+  fbRowWrap: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+    gap: spacing.xs + 2,
+  },
+  fbHeaderLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  fbPromptText: {
+    fontSize: 11.5,
+    fontWeight: typography.weights.semibold,
+    color: colors.textSecondary,
+  },
+  fbStatusPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radii.full,
+  },
+  fbStatusPillText: {
+    fontSize: 9.5,
+    fontWeight: typography.weights.bold,
+  },
+  fbBtnPair: {
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
+  },
+  fbChoiceBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderDark,
+    backgroundColor: colors.surfaceAlt,
+  },
+  fbChoiceCorrect: {
+    backgroundColor: colors.statusResolved,
+    borderColor: colors.statusResolved,
+  },
+  fbChoiceIncorrect: {
+    backgroundColor: colors.statusRejected,
+    borderColor: colors.statusRejected,
+  },
+  fbChoiceText: {
+    fontSize: 11.5,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
   },
 });

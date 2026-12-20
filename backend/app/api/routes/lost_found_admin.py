@@ -22,6 +22,11 @@ class ClaimVerificationRequest(BaseModel):
     note: Optional[str] = Field(default=None, max_length=1000)
 
 
+class MatchReviewRequest(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
 @router.get("/summary")
 def get_lost_found_summary(
     current_user: dict = Depends(require_roles("admin")),
@@ -76,6 +81,29 @@ def verify_claim(
 ):
     return lost_found_service.admin_verify_claim(
         claim_id=claim_id,
+        decision=payload.decision,
+        note=payload.note,
+        admin_auth_id=lost_found_service.get_lf_user_id(current_user),
+    )
+
+
+@router.get("/matches")
+def list_suggested_matches(
+    status: Optional[str] = Query(default="all"),
+    current_user: dict = Depends(require_roles("admin")),
+):
+    matches = lost_found_service.admin_list_matches(status=status)
+    return {"matches": matches}
+
+
+@router.patch("/matches/{match_id}/review")
+def review_suggested_match(
+    match_id: str,
+    payload: MatchReviewRequest,
+    current_user: dict = Depends(require_roles("admin")),
+):
+    return lost_found_service.admin_review_match(
+        match_id=match_id,
         decision=payload.decision,
         note=payload.note,
         admin_auth_id=lost_found_service.get_lf_user_id(current_user),

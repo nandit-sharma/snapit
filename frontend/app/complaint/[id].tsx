@@ -28,10 +28,22 @@ import {
   User,
   ExternalLink,
   Navigation,
+  ThumbsUp,
+  ThumbsDown,
+  AlertCircle,
+  Star,
 } from 'lucide-react-native';
 import { complaintService } from '../../src/services/complaintService';
+import { feedbackService } from '../../src/services/feedbackService';
 import { useAuth } from '../../src/context/AuthContext';
-import { Complaint, ComplaintSeverity, ComplaintStatus } from '../../src/types';
+import {
+  AIFeedback,
+  AIFeedbackRating,
+  Complaint,
+  ComplaintSeverity,
+  ComplaintStatus,
+  ResolutionFeedback,
+} from '../../src/types';
 import { mockDepartments } from '../../src/data/mockData';
 import { Header } from '../../src/components/Header';
 import { StatusBadge } from '../../src/components/StatusBadge';
@@ -41,6 +53,7 @@ import { Timeline } from '../../src/components/Timeline';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { Toast, ToastType } from '../../src/components/Toast';
+import { StarRating } from '../../src/components/StarRating';
 import { colors, radii, shadows, spacing, typography } from '../../src/theme';
 
 export default function ComplaintDetailScreen() {
@@ -55,6 +68,17 @@ export default function ComplaintDetailScreen() {
   const [editedDescription, setEditedDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
+  const [aiFeedback, setAiFeedback] = useState<AIFeedback | null>(null);
+  const [aiRatingDraft, setAiRatingDraft] = useState<AIFeedbackRating | null>(null);
+  const [aiCommentDraft, setAiCommentDraft] = useState('');
+  const [savingAiFeedback, setSavingAiFeedback] = useState(false);
+
+  const [resolutionFeedback, setResolutionFeedback] = useState<ResolutionFeedback | null>(null);
+  const [resRatingDraft, setResRatingDraft] = useState<number>(0);
+  const [resResolvedDraft, setResResolvedDraft] = useState<boolean>(true);
+  const [resCommentDraft, setResCommentDraft] = useState('');
+  const [savingResFeedback, setSavingResFeedback] = useState(false);
+
   const [toast, setToast] = useState<{
     visible: boolean;
     message: string;
@@ -72,7 +96,7 @@ export default function ComplaintDetailScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace(isAdmin ? '/(admin)/dashboard' : '/(student)/home');
+      router.replace(isAdmin ? '/(admin)/complaints' : '/(student)/home');
     }
   };
 
@@ -93,11 +117,76 @@ export default function ComplaintDetailScreen() {
   const fetchDetail = async () => {
     if (!id) return;
     setLoading(true);
-    const data = await complaintService.getComplaintById(id);
-    setComplaint(data);
-    setEditedIssueType(data.issue_type || '');
-    setEditedDescription(data.description || '');
-    setLoading(false);
+    try {
+      const data = await complaintService.getComplaintById(id);
+      setComplaint(data);
+      setEditedIssueType(data.issue_type || '');
+      setEditedDescription(data.description || '');
+
+      const [existingAiFb, existingResFb] = await Promise.all([
+        feedbackService.getAIFeedbackByComplaint(id).catch(() => null),
+        feedbackService.getResolutionFeedbackByComplaint(id).catch(() => null),
+      ]);
+      setAiFeedback(existingAiFb);
+      if (existingAiFb) {
+        setAiRatingDraft(existingAiFb.feedback_rating || null);
+        setAiCommentDraft(existingAiFb.feedback_comment || '');
+      }
+      setResolutionFeedback(existingResFb);
+      if (existingResFb) {
+        setResRatingDraft(existingResFb.rating);
+        setResResolvedDraft(existingResFb.issue_resolved);
+        setResCommentDraft(existingResFb.comment || '');
+      }
+    } catch {
+      setComplaint(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveAIFeedback = async () => {
+    if (!complaint || !aiRatingDraft) {
+      showToast('Please select Correct, Partially, or Incorrect.', 'error');
+      return;
+    }
+    setSavingAiFeedback(true);
+    try {
+      const saved = await feedbackService.submitAIFeedback({
+        complaint_id: complaint.id,
+        feedback_rating: aiRatingDraft,
+        feedback_comment: aiCommentDraft.trim() || null,
+      });
+      setAiFeedback(saved);
+      showToast('AI feedback saved for admin review.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save AI feedback.', 'error');
+    } finally {
+      setSavingAiFeedback(false);
+    }
+  };
+
+  const handleSaveResolutionFeedback = async () => {
+    if (!complaint) return;
+    if (resRatingDraft < 1 || resRatingDraft > 5) {
+      showToast('Please select a 1 to 5 star rating.', 'error');
+      return;
+    }
+    setSavingResFeedback(true);
+    try {
+      const saved = await feedbackService.submitResolutionFeedback({
+        complaint_id: complaint.id,
+        rating: resRatingDraft,
+        issue_resolved: resResolvedDraft,
+        comment: resCommentDraft.trim() || null,
+      });
+      setResolutionFeedback(saved);
+      showToast('Thank you! Your resolution rating has been saved.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save resolution rating.', 'error');
+    } finally {
+      setSavingResFeedback(false);
+    }
   };
 
   useEffect(() => {
@@ -470,6 +559,230 @@ export default function ComplaintDetailScreen() {
                   Estimated SLA: {complaint.ai_analysis.estimated_resolution_time}
                 </Text>
               </View>
+            ) : null}
+
+            {/* Student AI Feedback Section */}
+            {!isAdmin ? (
+              <View style={styles.aiFeedbackBox}>
+                <View style={styles.aiFeedbackHeaderRow}>
+                  <Text style={styles.aiFeedbackTitle}>AI Prediction Feedback</Text>
+                  {aiFeedback ? (
+                    <View
+                      style={[
+                        styles.verifPill,
+                        aiFeedback.verification_status === 'verified'
+                          ? styles.verifPillVerified
+                          : aiFeedback.verification_status === 'rejected'
+                          ? styles.verifPillRejected
+                          : styles.verifPillPending,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.verifPillText,
+                          aiFeedback.verification_status === 'verified'
+                            ? { color: colors.statusResolved }
+                            : aiFeedback.verification_status === 'rejected'
+                            ? { color: colors.statusRejected }
+                            : { color: colors.amber },
+                        ]}
+                      >
+                        {aiFeedback.verification_status.toUpperCase()}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {aiFeedback?.student_correction?.edited_fields?.length ? (
+                  <Text style={styles.aiFeedbackMeta}>
+                    Auto-captured edits: {aiFeedback.student_correction.edited_fields.join(', ')}
+                  </Text>
+                ) : null}
+
+                {aiFeedback?.verification_status === 'verified' ||
+                aiFeedback?.verification_status === 'rejected' ? (
+                  <Text style={styles.aiFeedbackLocked}>
+                    Your feedback ({aiFeedback.feedback_rating?.replace('_', ' ') || 'unrated'}) has been reviewed by an admin.
+                  </Text>
+                ) : (
+                  <>
+                    <View style={styles.aiFbBtnRow}>
+                      <TouchableOpacity
+                        onPress={() => setAiRatingDraft('correct')}
+                        style={[
+                          styles.aiFbBtn,
+                          aiRatingDraft === 'correct' && {
+                            backgroundColor: colors.statusResolved,
+                            borderColor: colors.statusResolved,
+                          },
+                        ]}
+                      >
+                        <ThumbsUp
+                          size={13}
+                          color={aiRatingDraft === 'correct' ? '#FFFFFF' : colors.statusResolved}
+                        />
+                        <Text
+                          style={[
+                            styles.aiFbBtnText,
+                            aiRatingDraft === 'correct' && { color: '#FFFFFF' },
+                          ]}
+                        >
+                          Correct
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => setAiRatingDraft('partially_correct')}
+                        style={[
+                          styles.aiFbBtn,
+                          aiRatingDraft === 'partially_correct' && {
+                            backgroundColor: colors.amber,
+                            borderColor: colors.amber,
+                          },
+                        ]}
+                      >
+                        <AlertCircle
+                          size={13}
+                          color={aiRatingDraft === 'partially_correct' ? '#FFFFFF' : colors.amber}
+                        />
+                        <Text
+                          style={[
+                            styles.aiFbBtnText,
+                            aiRatingDraft === 'partially_correct' && { color: '#FFFFFF' },
+                          ]}
+                        >
+                          Partially
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => setAiRatingDraft('incorrect')}
+                        style={[
+                          styles.aiFbBtn,
+                          aiRatingDraft === 'incorrect' && {
+                            backgroundColor: colors.statusRejected,
+                            borderColor: colors.statusRejected,
+                          },
+                        ]}
+                      >
+                        <ThumbsDown
+                          size={13}
+                          color={aiRatingDraft === 'incorrect' ? '#FFFFFF' : colors.statusRejected}
+                        />
+                        <Text
+                          style={[
+                            styles.aiFbBtnText,
+                            aiRatingDraft === 'incorrect' && { color: '#FFFFFF' },
+                          ]}
+                        >
+                          Incorrect
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <Input
+                      placeholder="Optional comment on AI accuracy..."
+                      value={aiCommentDraft}
+                      onChangeText={setAiCommentDraft}
+                      maxLength={1500}
+                      multiline
+                      numberOfLines={2}
+                    />
+
+                    <Button
+                      title={aiFeedback?.feedback_rating ? 'Update AI Feedback' : 'Submit AI Feedback'}
+                      onPress={handleSaveAIFeedback}
+                      loading={savingAiFeedback}
+                      variant="secondary"
+                      size="sm"
+                    />
+                  </>
+                )}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Student Resolution Rating Card (shown only when complaint is resolved) */}
+        {!isAdmin && complaint.status === 'resolved' ? (
+          <View style={styles.resolutionCard}>
+            <View style={styles.resHeader}>
+              <Star size={18} color={colors.warning} fill={colors.warning} />
+              <Text style={styles.resTitle}>Rate Resolution Quality</Text>
+            </View>
+            <Text style={styles.resSub}>
+              Let campus facilities know how well your complaint was resolved.
+            </Text>
+
+            <View style={{ marginVertical: spacing.sm }}>
+              <StarRating
+                value={resRatingDraft}
+                onChange={setResRatingDraft}
+                size={32}
+                showLabel
+              />
+            </View>
+
+            <Text style={styles.resToggleLabel}>Was the issue completely resolved?</Text>
+            <View style={styles.resToggleRow}>
+              <TouchableOpacity
+                onPress={() => setResResolvedDraft(true)}
+                style={[styles.resToggleBtn, resResolvedDraft && styles.resToggleYesActive]}
+              >
+                <CheckCircle
+                  size={14}
+                  color={resResolvedDraft ? '#FFFFFF' : colors.statusResolved}
+                />
+                <Text
+                  style={[
+                    styles.resToggleText,
+                    resResolvedDraft && { color: '#FFFFFF' },
+                  ]}
+                >
+                  Yes, Resolved
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setResResolvedDraft(false)}
+                style={[styles.resToggleBtn, !resResolvedDraft && styles.resToggleNoActive]}
+              >
+                <XCircle
+                  size={14}
+                  color={!resResolvedDraft ? '#FFFFFF' : colors.statusRejected}
+                />
+                <Text
+                  style={[
+                    styles.resToggleText,
+                    !resResolvedDraft && { color: '#FFFFFF' },
+                  ]}
+                >
+                  No, Still Pending
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <Input
+              placeholder="Optional comment about the resolution..."
+              value={resCommentDraft}
+              onChangeText={setResCommentDraft}
+              maxLength={1500}
+              multiline
+              numberOfLines={3}
+            />
+
+            <Button
+              title={resolutionFeedback ? 'Update Resolution Rating' : 'Submit Resolution Rating'}
+              onPress={handleSaveResolutionFeedback}
+              loading={savingResFeedback}
+              variant="primary"
+              size="sm"
+              style={{ marginTop: spacing.xs }}
+            />
+            {resolutionFeedback ? (
+              <Text style={styles.resSavedHint}>
+                Saved on {new Date(resolutionFeedback.updated_at).toLocaleDateString()}
+              </Text>
             ) : null}
           </View>
         ) : null}
@@ -1157,5 +1470,139 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontWeight: typography.weights.medium,
     marginBottom: spacing.sm,
+  },
+  aiFeedbackBox: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: '#E9D5FF',
+    gap: spacing.xs + 2,
+  },
+  aiFeedbackHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  aiFeedbackTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: '#5B21B6',
+  },
+  aiFeedbackMeta: {
+    fontSize: typography.sizes.xs,
+    color: '#6D28D9',
+  },
+  aiFeedbackLocked: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    fontStyle: 'italic',
+  },
+  verifPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.full,
+  },
+  verifPillPending: {
+    backgroundColor: colors.amberBg,
+  },
+  verifPillVerified: {
+    backgroundColor: colors.statusResolvedBg,
+  },
+  verifPillRejected: {
+    backgroundColor: colors.statusRejectedBg,
+  },
+  verifPillText: {
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
+  },
+  aiFbBtnRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginVertical: 2,
+  },
+  aiFbBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 7,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderDark,
+    backgroundColor: colors.surface,
+  },
+  aiFbBtnText: {
+    fontSize: 11,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  resolutionCard: {
+    backgroundColor: colors.surface,
+    padding: spacing.xl,
+    borderRadius: radii.xl,
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
+    marginBottom: spacing.md,
+    ...shadows.sm,
+  },
+  resHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+    marginBottom: 4,
+  },
+  resTitle: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  resSub: {
+    fontSize: typography.sizes.xs + 0.5,
+    color: colors.textSecondary,
+    lineHeight: 18,
+  },
+  resToggleLabel: {
+    fontSize: typography.sizes.xs + 0.5,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  resToggleRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  resToggleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderDark,
+    backgroundColor: colors.surfaceAlt,
+  },
+  resToggleYesActive: {
+    backgroundColor: colors.statusResolved,
+    borderColor: colors.statusResolved,
+  },
+  resToggleNoActive: {
+    backgroundColor: colors.statusRejected,
+    borderColor: colors.statusRejected,
+  },
+  resToggleText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  resSavedHint: {
+    fontSize: 11,
+    color: colors.statusResolved,
+    textAlign: 'center',
+    marginTop: spacing.xs + 2,
   },
 });

@@ -23,9 +23,13 @@ import {
   Sparkles,
   MapPin,
   CheckCircle,
+  ThumbsUp,
+  AlertCircle,
+  ThumbsDown,
 } from 'lucide-react-native';
 
 import { complaintService } from '../../src/services/complaintService';
+import { AIFeedbackRating } from '../../src/types';
 import { Button } from '../../src/components/Button';
 import { Header } from '../../src/components/Header';
 import {
@@ -53,6 +57,8 @@ export default function SubmitComplaintScreen() {
 
   const [locationLoading, setLocationLoading] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analyzeProgress, setAnalyzeProgress] = useState(0);
+  const [analyzeStage, setAnalyzeStage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState('');
@@ -68,6 +74,10 @@ export default function SubmitComplaintScreen() {
   const [departmentId, setDepartmentId] = useState('');
   const [severity, setSeverity] = useState<string>('medium');
   const [description, setDescription] = useState('');
+
+  // Human-in-the-Loop AI feedback state
+  const [feedbackRating, setFeedbackRating] = useState<AIFeedbackRating | null>(null);
+  const [feedbackComment, setFeedbackComment] = useState('');
 
   // Capture GPS when the screen opens
   useEffect(() => {
@@ -154,7 +164,25 @@ export default function SubmitComplaintScreen() {
     setDepartmentId('');
     setSeverity('medium');
     setDescription('');
+    setFeedbackRating(null);
+    setFeedbackComment('');
   };
+
+  // Detect live edits vs original AI prediction (display only; backend computes authoritative diff)
+  const getEditedFieldLabels = (): string[] => {
+    if (!analysisResult) return [];
+    const orig = analysisResult.original_prediction || analysisResult.ai_analysis || {};
+    const edited: string[] = [];
+    const norm = (v: any) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (norm(issueType) !== norm(orig.issue || orig.issue_type)) edited.push('Issue Type');
+    if (norm(departmentName) !== norm(orig.department_name || orig.category || orig.department)) {
+      edited.push('Department');
+    }
+    if (norm(severity) !== norm(orig.severity || 'medium')) edited.push('Severity');
+    if (norm(description) !== norm(orig.description)) edited.push('Description');
+    return edited;
+  };
+  const editedFieldLabels = getEditedFieldLabels();
 
   // Camera
   const pickFromCamera = async () => {
@@ -316,6 +344,33 @@ export default function SubmitComplaintScreen() {
     if (isAnalyzing) return;
 
     setIsAnalyzing(true);
+    setAnalyzeProgress(0);
+    setAnalyzeStage('Preparing photo & GPS...');
+
+    // Smoothly advance the progress bar (0 -> 92%) while the AI pipeline runs.
+    let currentProgress = 0;
+    const progressTimer = setInterval(() => {
+      currentProgress =
+        currentProgress < 25
+          ? currentProgress + 6
+          : currentProgress < 60
+          ? currentProgress + 3
+          : currentProgress < 82
+          ? currentProgress + 1.5
+          : currentProgress < 92
+          ? currentProgress + 0.5
+          : 92;
+
+      const rounded = Math.min(92, Math.round(currentProgress));
+      setAnalyzeProgress(rounded);
+      if (rounded < 25) {
+        setAnalyzeStage('Uploading image securely...');
+      } else if (rounded < 65) {
+        setAnalyzeStage('Running AI vision analysis...');
+      } else {
+        setAnalyzeStage('Routing department & severity...');
+      }
+    }, 350);
 
     try {
       // Load department list for validating student edits
@@ -331,6 +386,10 @@ export default function SubmitComplaintScreen() {
         latitude: gps.latitude ?? undefined,
         longitude: gps.longitude ?? undefined,
       });
+
+      clearInterval(progressTimer);
+      setAnalyzeProgress(100);
+      setAnalyzeStage('Analysis complete!');
 
       setAnalysisResult(result);
 
@@ -357,7 +416,11 @@ export default function SubmitComplaintScreen() {
       );
       setDescription(ai.description || '');
 
+      // Brief pause at 100% so the user sees completion before turning back into a button
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
     } catch (error: any) {
+      clearInterval(progressTimer);
       console.warn('AI analysis error:', error);
 
       setErrorMessage(
@@ -365,7 +428,10 @@ export default function SubmitComplaintScreen() {
           'Could not analyze the image. Please check your connection and try again.'
       );
     } finally {
+      clearInterval(progressTimer);
       setIsAnalyzing(false);
+      setAnalyzeProgress(0);
+      setAnalyzeStage('');
     }
   };
 
@@ -441,6 +507,13 @@ export default function SubmitComplaintScreen() {
         ai_analysis: analysisResult.ai_analysis,
         latitude: gps.latitude,
         longitude: gps.longitude,
+        analysis_token: analysisResult.analysis_token,
+        ai_feedback: feedbackRating || feedbackComment.trim()
+          ? {
+              feedback_rating: feedbackRating,
+              feedback_comment: feedbackComment.trim() || null,
+            }
+          : undefined,
       });
 
       // Support either a direct complaint response or wrapped response
@@ -633,16 +706,41 @@ export default function SubmitComplaintScreen() {
             </Text>
           </View>
 
-          {/* Analyze Button */}
-          <Button
-            title="Analyze with AI"
-            onPress={handleAnalyze}
-            loading={isAnalyzing}
-            disabled={!imageUri || isSubmitting}
-            variant="primary"
-            icon={<Sparkles size={18} color="#FFFFFF" />}
-            style={styles.submitBtn}
-          />
+          {/* Analyze Button -> transforms into 0-100% progress loading bar */}
+          {isAnalyzing ? (
+            <View style={[styles.submitBtn, styles.progressBarContainer]}>
+              <View style={styles.progressBarHeader}>
+                <View style={styles.progressStageRow}>
+                  <Sparkles size={15} color={colors.aiBadge} />
+                  <Text style={styles.progressStageText} numberOfLines={1}>
+                    {analyzeStage || 'Analyzing with AI...'}
+                  </Text>
+                </View>
+                <Text style={styles.progressPercentText}>{analyzeProgress}%</Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.max(4, Math.min(100, analyzeProgress))}%`,
+                      backgroundColor:
+                        analyzeProgress >= 100 ? colors.statusResolved : colors.primary,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : (
+            <Button
+              title="Analyze with AI"
+              onPress={handleAnalyze}
+              disabled={!imageUri || isSubmitting}
+              variant="primary"
+              icon={<Sparkles size={18} color="#FFFFFF" />}
+              style={styles.submitBtn}
+            />
+          )}
 
           {/* Editable AI Results */}
           {analysisResult ? (
@@ -713,19 +811,134 @@ export default function SubmitComplaintScreen() {
                 style={[styles.textInput, styles.descriptionInput]}
               />
 
-              {analysisResult.ai_analysis?.confidence !== undefined ? (
+              {analysisResult.ai_analysis?.confidence !== undefined ||
+              analysisResult.inference_time_ms != null ? (
                 <Text style={styles.confidenceText}>
-                  AI Confidence: {
-                    typeof analysisResult.ai_analysis.confidence === 'number'
-                      ? `${Math.round(
-                          analysisResult.ai_analysis.confidence <= 1
-                            ? analysisResult.ai_analysis.confidence * 100
-                            : analysisResult.ai_analysis.confidence
-                        )}%`
-                      : String(analysisResult.ai_analysis.confidence)
-                  }
+                  {analysisResult.ai_analysis?.confidence !== undefined
+                    ? `AI Confidence: ${
+                        typeof analysisResult.ai_analysis.confidence === 'number'
+                          ? `${Math.round(
+                              analysisResult.ai_analysis.confidence <= 1
+                                ? analysisResult.ai_analysis.confidence * 100
+                                : analysisResult.ai_analysis.confidence
+                            )}%`
+                          : String(analysisResult.ai_analysis.confidence)
+                      }`
+                    : ''}
+                  {analysisResult.ai_analysis?.confidence !== undefined &&
+                  analysisResult.inference_time_ms != null
+                    ? '  •  '
+                    : ''}
+                  {analysisResult.inference_time_ms != null
+                    ? `Analyzed in ${(analysisResult.inference_time_ms / 1000).toFixed(1)}s`
+                    : ''}
                 </Text>
               ) : null}
+
+              {/* Auto-detected edits notice */}
+              {editedFieldLabels.length > 0 ? (
+                <View style={styles.correctionBanner}>
+                  <AlertCircle size={15} color={colors.amber} />
+                  <Text style={styles.correctionBannerText}>
+                    Edits detected ({editedFieldLabels.join(', ')}). Your corrections will be saved automatically with the original AI prediction for review.
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Human-in-the-Loop AI Prediction Feedback */}
+              <View style={styles.hitlSection}>
+                <Text style={styles.hitlTitle}>How accurate was the AI prediction?</Text>
+                <Text style={styles.hitlSub}>
+                  Optional feedback helps admins verify and improve campus issue triage.
+                </Text>
+                <View style={styles.ratingRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      setFeedbackRating(feedbackRating === 'correct' ? null : 'correct')
+                    }
+                    style={[
+                      styles.ratingPill,
+                      feedbackRating === 'correct' && styles.ratingPillCorrect,
+                    ]}
+                  >
+                    <ThumbsUp
+                      size={14}
+                      color={feedbackRating === 'correct' ? '#FFFFFF' : colors.statusResolved}
+                    />
+                    <Text
+                      style={[
+                        styles.ratingPillText,
+                        feedbackRating === 'correct' && styles.ratingPillTextActive,
+                      ]}
+                    >
+                      Correct
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      setFeedbackRating(
+                        feedbackRating === 'partially_correct' ? null : 'partially_correct'
+                      )
+                    }
+                    style={[
+                      styles.ratingPill,
+                      feedbackRating === 'partially_correct' && styles.ratingPillPartial,
+                    ]}
+                  >
+                    <AlertCircle
+                      size={14}
+                      color={feedbackRating === 'partially_correct' ? '#FFFFFF' : colors.amber}
+                    />
+                    <Text
+                      style={[
+                        styles.ratingPillText,
+                        feedbackRating === 'partially_correct' && styles.ratingPillTextActive,
+                      ]}
+                    >
+                      Partially
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      setFeedbackRating(feedbackRating === 'incorrect' ? null : 'incorrect')
+                    }
+                    style={[
+                      styles.ratingPill,
+                      feedbackRating === 'incorrect' && styles.ratingPillIncorrect,
+                    ]}
+                  >
+                    <ThumbsDown
+                      size={14}
+                      color={feedbackRating === 'incorrect' ? '#FFFFFF' : colors.statusRejected}
+                    />
+                    <Text
+                      style={[
+                        styles.ratingPillText,
+                        feedbackRating === 'incorrect' && styles.ratingPillTextActive,
+                      ]}
+                    >
+                      Incorrect
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {feedbackRating ? (
+                  <TextInput
+                    value={feedbackComment}
+                    onChangeText={setFeedbackComment}
+                    placeholder="Optional comment about the AI prediction (e.g. wrong department or severity)..."
+                    multiline
+                    maxLength={1500}
+                    textAlignVertical="top"
+                    style={[styles.textInput, styles.feedbackCommentInput]}
+                  />
+                ) : null}
+              </View>
 
               <Button
                 title="Confirm & Submit Complaint"
@@ -1004,6 +1217,80 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.xs,
     marginTop: spacing.md,
   },
+  correctionBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs + 2,
+    backgroundColor: colors.amberBg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: radii.md,
+    padding: spacing.sm + 2,
+    marginTop: spacing.md,
+  },
+  correctionBannerText: {
+    flex: 1,
+    fontSize: typography.sizes.xs,
+    color: '#92400E',
+    lineHeight: 17,
+  },
+  hitlSection: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  hitlTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  hitlSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginTop: 2,
+    marginBottom: spacing.sm,
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
+  },
+  ratingPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderDark,
+    backgroundColor: colors.surfaceAlt,
+  },
+  ratingPillCorrect: {
+    backgroundColor: colors.statusResolved,
+    borderColor: colors.statusResolved,
+  },
+  ratingPillPartial: {
+    backgroundColor: colors.amber,
+    borderColor: colors.amber,
+  },
+  ratingPillIncorrect: {
+    backgroundColor: colors.statusRejected,
+    borderColor: colors.statusRejected,
+  },
+  ratingPillText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  ratingPillTextActive: {
+    color: '#FFFFFF',
+  },
+  feedbackCommentInput: {
+    marginTop: spacing.sm,
+    minHeight: 68,
+  },
   locationCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -1043,6 +1330,52 @@ const styles = StyleSheet.create({
   },
   submitBtn: {
     marginTop: spacing.md,
+  },
+  progressBarContainer: {
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    borderRadius: radii.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    minHeight: 56,
+    justifyContent: 'center',
+    gap: spacing.xs + 2,
+  },
+  progressBarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  progressStageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  progressStageText: {
+    fontSize: typography.sizes.xs + 0.5,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  progressPercentText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.primary,
+    minWidth: 38,
+    textAlign: 'right',
+  },
+  progressTrack: {
+    height: 10,
+    borderRadius: radii.full,
+    backgroundColor: colors.primarySoft,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radii.full,
   },
   footerNote: {
     fontSize: typography.sizes.xs,

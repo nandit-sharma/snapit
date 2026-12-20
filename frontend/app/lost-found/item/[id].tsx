@@ -25,10 +25,18 @@ import {
   Package,
   AlertTriangle,
   PhoneCall,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react-native';
 import { lostFoundService } from '../../../src/services/lostFoundService';
+import { feedbackService } from '../../../src/services/feedbackService';
 import { useAuth } from '../../../src/context/AuthContext';
-import { LostFoundClaim, LostFoundItem, LostFoundMatch } from '../../../src/types';
+import {
+  LostFoundClaim,
+  LostFoundFeedback,
+  LostFoundItem,
+  LostFoundMatch,
+} from '../../../src/types';
 import { Header } from '../../../src/components/Header';
 import { Button } from '../../../src/components/Button';
 import { LostFoundStatusBadge, LostFoundTypeBadge } from '../../../src/components/LostFoundBadge';
@@ -50,6 +58,8 @@ export default function LostFoundItemDetailScreen() {
   const [submittingClaim, setSubmittingClaim] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [rematching, setRematching] = useState(false);
+  const [feedbackMap, setFeedbackMap] = useState<Record<string, LostFoundFeedback>>({});
+  const [savingMatchFbId, setSavingMatchFbId] = useState<string | null>(null);
 
   const isAdmin = role === 'admin' || user?.role === 'admin';
 
@@ -57,15 +67,39 @@ export default function LostFoundItemDetailScreen() {
     if (!id) return;
     setLoading(true);
     try {
-      const res = await lostFoundService.getItemDetail(id);
+      const [res, myFb] = await Promise.all([
+        lostFoundService.getItemDetail(id),
+        feedbackService.getMyLostFoundFeedback().catch(() => []),
+      ]);
       setItem(res.item);
       setMatches(res.matches || []);
       setClaims(res.claims || []);
       setIsOwner(res.is_owner);
+      const map: Record<string, LostFoundFeedback> = {};
+      for (const fb of myFb) {
+        map[fb.match_id] = fb;
+      }
+      setFeedbackMap(map);
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Could not load item.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleQuickMatchFeedback = async (matchId: string, isCorrect: boolean) => {
+    setSavingMatchFbId(matchId);
+    try {
+      const saved = await feedbackService.submitLostFoundFeedback({
+        match_id: matchId,
+        is_correct_match: isCorrect,
+      });
+      setFeedbackMap((prev) => ({ ...prev, [saved.match_id]: saved }));
+      Alert.alert('Feedback Saved', 'Thank you! Match feedback recorded for admin review.');
+    } catch (err: any) {
+      Alert.alert('Feedback Error', err?.message || 'Could not save match feedback.');
+    } finally {
+      setSavingMatchFbId(null);
     }
   };
 
@@ -313,42 +347,135 @@ export default function LostFoundItemDetailScreen() {
           </View>
         ) : null}
 
-        {/* Potential Matches for Lost Item */}
+        {/* Approved Matches for Lost Item */}
         {item.item_type === 'lost' && (isOwner || isAdmin) ? (
           <View style={styles.card}>
             <View style={styles.matchHeaderRow}>
-              <Text style={styles.sectionTitle}>Potential AI Matches ({matches.length})</Text>
-              <TouchableOpacity onPress={handleRerunMatch} disabled={rematching} style={styles.refreshBtn}>
-                <RefreshCw size={13} color={colors.aiBadge} />
-                <Text style={styles.refreshText}>{rematching ? 'Scanning...' : 'Re-scan'}</Text>
-              </TouchableOpacity>
+              <Text style={styles.sectionTitle}>
+                {isAdmin ? `AI Matches (${matches.length})` : `Admin-Approved Matches (${matches.length})`}
+              </Text>
+              {isAdmin ? (
+                <TouchableOpacity onPress={handleRerunMatch} disabled={rematching} style={styles.refreshBtn}>
+                  <RefreshCw size={13} color={colors.aiBadge} />
+                  <Text style={styles.refreshText}>{rematching ? 'Scanning...' : 'Re-scan'}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             {matches.length === 0 ? (
-              <Text style={styles.emptySub}>No potential matches found yet.</Text>
+              <Text style={styles.emptySub}>
+                {isAdmin
+                  ? 'No AI match candidates generated yet.'
+                  : 'No admin-approved matches have been sent yet. Our Admin Desk reviews all AI suggestions privately first.'}
+              </Text>
             ) : (
-              matches.map((m) => (
-                <TouchableOpacity
-                  key={m.id}
-                  onPress={() => m.found_item && router.push(`/lost-found/item/${m.found_item.id}` as any)}
-                  style={styles.miniMatch}
-                >
-                  {m.found_item?.image_url ? (
-                    <Image source={{ uri: m.found_item.image_url }} style={styles.miniThumb} />
-                  ) : null}
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.miniTop}>
-                      <Text style={styles.miniTitle}>{m.found_item?.item_name || 'Found Item'}</Text>
-                      <View style={styles.scoreBadge}>
-                        <Sparkles size={10} color={colors.aiBadge} />
-                        <Text style={styles.scoreBadgeText}>{m.match_percentage}%</Text>
+              matches.map((m) => {
+                const existingFb = feedbackMap[m.id];
+                const locked =
+                  existingFb &&
+                  (existingFb.verification_status === 'verified' ||
+                    existingFb.verification_status === 'rejected');
+                return (
+                  <View key={m.id} style={styles.miniMatchWrap}>
+                    <TouchableOpacity
+                      onPress={() =>
+                        m.found_item && router.push(`/lost-found/item/${m.found_item.id}` as any)
+                      }
+                      style={styles.miniMatch}
+                    >
+                      {m.found_item?.image_url ? (
+                        <Image source={{ uri: m.found_item.image_url }} style={styles.miniThumb} />
+                      ) : null}
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.miniTop}>
+                          <Text style={styles.miniTitle}>
+                            {m.found_item?.item_name || 'Found Item'}
+                          </Text>
+                          <View style={styles.scoreBadge}>
+                            <Sparkles size={10} color={colors.aiBadge} />
+                            <Text style={styles.scoreBadgeText}>{m.match_percentage}%</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.miniReason}>{m.match_reason}</Text>
+                        <Text style={styles.miniHint}>
+                          Potential match (unconfirmed) • Tap to inspect & claim
+                        </Text>
                       </View>
+                    </TouchableOpacity>
+
+                    <View style={styles.miniFbBar}>
+                      {existingFb ? (
+                        <Text style={styles.miniFbStatus}>
+                          Rated: {existingFb.is_correct_match ? 'Correct' : 'Incorrect'} (
+                          {existingFb.verification_status})
+                        </Text>
+                      ) : (
+                        <Text style={styles.miniFbStatus}>Match accurate?</Text>
+                      )}
+                      {!locked ? (
+                        <View style={styles.miniFbBtns}>
+                          <TouchableOpacity
+                            disabled={savingMatchFbId === m.id}
+                            onPress={() => handleQuickMatchFeedback(m.id, true)}
+                            style={[
+                              styles.miniFbBtn,
+                              existingFb?.is_correct_match === true && {
+                                backgroundColor: colors.statusResolved,
+                                borderColor: colors.statusResolved,
+                              },
+                            ]}
+                          >
+                            <ThumbsUp
+                              size={12}
+                              color={
+                                existingFb?.is_correct_match === true
+                                  ? '#FFFFFF'
+                                  : colors.statusResolved
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.miniFbBtnText,
+                                existingFb?.is_correct_match === true && { color: '#FFFFFF' },
+                              ]}
+                            >
+                              Correct
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            disabled={savingMatchFbId === m.id}
+                            onPress={() => handleQuickMatchFeedback(m.id, false)}
+                            style={[
+                              styles.miniFbBtn,
+                              existingFb?.is_correct_match === false && {
+                                backgroundColor: colors.statusRejected,
+                                borderColor: colors.statusRejected,
+                              },
+                            ]}
+                          >
+                            <ThumbsDown
+                              size={12}
+                              color={
+                                existingFb?.is_correct_match === false
+                                  ? '#FFFFFF'
+                                  : colors.statusRejected
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.miniFbBtnText,
+                                existingFb?.is_correct_match === false && { color: '#FFFFFF' },
+                              ]}
+                            >
+                              Incorrect
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : null}
                     </View>
-                    <Text style={styles.miniReason}>{m.match_reason}</Text>
-                    <Text style={styles.miniHint}>Potential match (unconfirmed) • Tap to inspect & claim</Text>
                   </View>
-                </TouchableOpacity>
-              ))
+                );
+              })
             )}
           </View>
         ) : null}
@@ -545,5 +672,50 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: typography.weights.bold,
     color: colors.tealDark,
+  },
+  miniMatchWrap: {
+    marginBottom: spacing.sm,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    backgroundColor: colors.surface,
+  },
+  miniFbBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 7,
+    backgroundColor: colors.surfaceAlt,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  miniFbStatus: {
+    fontSize: 11,
+    fontWeight: typography.weights.semibold,
+    color: colors.textSecondary,
+    flex: 1,
+  },
+  miniFbBtns: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  miniFbBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    borderColor: colors.borderDark,
+    backgroundColor: colors.surface,
+  },
+  miniFbBtnText: {
+    fontSize: 10.5,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
   },
 });

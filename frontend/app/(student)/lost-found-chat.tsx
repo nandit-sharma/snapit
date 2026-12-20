@@ -341,58 +341,27 @@ export default function LostFoundChatbotScreen() {
       });
 
       setReviewOpen(false);
-      const matchCount = res.potential_matches?.length || 0;
-      const dupCount = res.possible_duplicates?.length || 0;
-      const notifCount = res.notified_lost_matches?.length || 0;
-      const highLostMatch = (res.potential_matches || []).find(
-        (m) => m.is_high_match || (m.match_percentage || 0) >= 75
-      );
-      const highFoundNotif = (res.notified_lost_matches || []).find(
-        (n) => n.is_high_match || (n.match_percentage || 0) >= 75
-      );
-      const hasHighMatch = Boolean(highLostMatch || highFoundNotif);
-
-      let summary =
+      const summary =
         editType === 'lost'
-          ? matchCount > 0
-            ? `Your lost report is saved! AI found ${matchCount} potential matching found item${matchCount > 1 ? 's' : ''}.`
-            : 'Your lost report is saved! We will alert you when a matching found item is reported.'
-          : notifCount > 0
-          ? `Found item saved! ${notifCount} matching lost report${notifCount > 1 ? 's' : ''} matched and owners were notified.`
-          : 'Found item saved! Potential owners can now discover and claim it.';
-
-      if (dupCount > 0) {
-        summary += `\n\nHeads up: ${dupCount} similar found report already exists.`;
-      }
+          ? 'Your lost item report has been submitted privately to the Admin Desk. AI semantic matches will be reviewed by an admin and sent to you once approved.'
+          : 'Your found item report has been submitted privately to the Admin Desk. AI will suggest matching lost reports to the admin for verification before contacting the owner.';
 
       setFeedbackModal({
         visible: true,
-        type: hasHighMatch ? 'celebration' : dupCount > 0 ? 'warning' : 'success',
-        badgeText: highLostMatch
-          ? `${highLostMatch.match_percentage}% Semantic Match Found!`
-          : highFoundNotif
-          ? `${highFoundNotif.match_percentage}% Match Notified!`
-          : 'Report Submitted',
-        title: hasHighMatch ? 'High-Confidence Match Found!' : 'Lost & Found Report Saved',
+        type: 'success',
+        badgeText: 'Sent for Admin Review',
+        title: 'Lost & Found Report Saved',
         message: summary,
         details: [
           { label: 'Item', value: res.item.item_name },
           { label: 'Location', value: res.item.location, icon: 'location' },
-          ...(highLostMatch
-            ? [{ label: 'Top Match', value: `${highLostMatch.found_item?.item_name || 'Found Item'} (${highLostMatch.match_percentage}%)` }]
-            : highFoundNotif
-            ? [{ label: 'Matched Lost Item', value: `${highFoundNotif.lost_item_name} (${highFoundNotif.match_percentage}%)` }]
-            : []),
+          { label: 'Privacy', value: 'Visible only to you & Admin' },
         ],
         primaryButton: {
-          text: editType === 'lost' && matchCount > 0 ? 'View Matches' : 'View Listing',
+          text: 'View My Report',
           onPress: () => {
             setFeedbackModal(null);
-            if (editType === 'lost' && matchCount > 0) {
-              router.push('/lost-found/matches');
-            } else {
-              router.push(`/lost-found/item/${res.item.id}` as any);
-            }
+            router.push(`/lost-found/item/${res.item.id}` as any);
           },
         },
         secondaryButton: {

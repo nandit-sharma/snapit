@@ -33,7 +33,12 @@ export interface AnalyzeComplaintResponse {
   message: string;
   image_url: string;
   department_id: string;
+  department_name?: string;
   ai_analysis: AIAnalysis;
+  original_prediction?: Record<string, any>;
+  model_name?: string;
+  inference_time_ms?: number | null;
+  analysis_token?: string;
 }
 
 interface SubmitComplaintParams {
@@ -45,6 +50,11 @@ interface SubmitComplaintParams {
   ai_analysis: AIAnalysis;
   latitude?: number | null;
   longitude?: number | null;
+  analysis_token?: string;
+  ai_feedback?: {
+    feedback_rating?: 'correct' | 'partially_correct' | 'incorrect' | null;
+    feedback_comment?: string | null;
+  };
 }
 
 interface ComplaintListResponse {
