@@ -1,0 +1,86 @@
+@import 'leaflet/dist/leaflet.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-surface-light text-slate-900 dark:bg-surface-dark dark:text-slate-100 transition-colors duration-200;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}
+
+/* Leaflet dark-mode polish */
+.dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
+}
+.dark .leaflet-control-zoom a,
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background-color: #111827 !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+.leaflet-container {
+  font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif !important;
+  z-index: 1;
+}
+
+/* Reusable glass & surface classes */
+@layer components {
+  .portal-card {
+    @apply bg-white dark:bg-surface-darkCard border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm transition-all duration-200;
+  }
+  .portal-card-hover {
+    @apply portal-card hover:border-brand-300/80 dark:hover:border-brand-700/70 hover:shadow-panel;
+  }
+  .portal-input {
+    @apply w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all;
+  }
+  .portal-select {
+    @apply rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all;
+  }
+}
+
+/* Kinetic action button extras */
+@media (prefers-reduced-motion: reduce) {
+  .animate-btn-orbit,
+  .animate-btn-orbit-rev,
+  .animate-btn-shimmer,
+  .animate-btn-ripple,
+  .animate-particle-burst,
+  .animate-pulse-ring {
+    animation: none !important;
+  }
+}
+
+/* Print QR badge sheet styling */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.database.database import supabase
 from app.api.routes.complaints import router as complaints_router
 from app.api.routes.admin import router as admin_router
+from app.api.routes.admin_portal import router as admin_portal_router
 from app.api.routes.users import router as users_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.lost_found import router as lost_found_router
@@ -22,6 +23,7 @@ app.add_middleware(
 )
 app.include_router(complaints_router)
 app.include_router(admin_router)
+app.include_router(admin_portal_router)
 app.include_router(users_router)
 app.include_router(auth_router)
 app.include_router(lost_found_router)
