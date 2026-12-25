@@ -44,6 +44,7 @@ export interface AnalyzeComplaintResponse {
 interface SubmitComplaintParams {
   image_url: string;
   department_id: string;
+  location_id?: string | null;
   issue_type: string;
   description: string;
   severity: string;

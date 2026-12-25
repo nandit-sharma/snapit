@@ -59,6 +59,60 @@ def authorize_complaint_access(
     )
 
 
+MAX_COMPLAINT_IMAGE_MB = 15.0
+
+
+def validate_and_upload_complaint_image(
+    file_data: bytes,
+    content_type: str | None,
+    filename: str | None,
+) -> str:
+    """Validate an uploaded complaint image and upload it to Supabase Storage."""
+    if not file_data:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty",
+        )
+
+    max_bytes = int(MAX_COMPLAINT_IMAGE_MB * 1024 * 1024)
+    if len(file_data) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image file exceeds the {MAX_COMPLAINT_IMAGE_MB:g} MB limit.",
+        )
+
+    normalized_type = (content_type or "").lower()
+    normalized_name = (filename or "image.jpg").lower()
+
+    if "png" in normalized_type or normalized_name.endswith(".png"):
+        ext = "png"
+        final_content_type = "image/png"
+    elif "webp" in normalized_type or normalized_name.endswith(".webp"):
+        ext = "webp"
+        final_content_type = "image/webp"
+    elif (
+        "jpeg" in normalized_type
+        or "jpg" in normalized_type
+        or normalized_name.endswith((".jpg", ".jpeg"))
+    ):
+        ext = "jpg"
+        final_content_type = "image/jpeg"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Only JPEG, PNG and WebP images are supported",
+        )
+
+    file_path = f"complaints/{uuid.uuid4()}.{ext}"
+    supabase.storage.from_("complaint-images").upload(
+        file_path,
+        file_data,
+        {"content-type": final_content_type},
+    )
+
+    return supabase.storage.from_("complaint-images").get_public_url(file_path)
+
+
 def get_department_id(department_name: str) -> str:
     """Find a department ID, falling back to General Maintenance."""
 
@@ -116,9 +170,14 @@ def create_complaint(
             if key in allowed_fields
         }
 
+        # Allow complaints submitted without a photo (e.g., voice complaints).
+        if complaint_data.get("image_url") is None:
+            complaint_data["image_url"] = ""
+        else:
+            complaint_data["image_url"] = str(complaint_data["image_url"]).strip()
+
         required_fields = {
             "department_id",
-            "image_url",
             "issue_type",
             "description",
             "severity",
@@ -302,49 +361,11 @@ async def analyze_complaint_image(
     try:
         file_data = await file.read()
 
-        if not file_data:
-            raise HTTPException(
-                status_code=400,
-                detail="Uploaded file is empty",
-            )
-
-        content_type = (file.content_type or "").lower()
-        filename = (file.filename or "image.jpg").lower()
-
-        if "png" in content_type or filename.endswith(".png"):
-            ext = "png"
-            final_content_type = "image/png"
-
-        elif "webp" in content_type or filename.endswith(".webp"):
-            ext = "webp"
-            final_content_type = "image/webp"
-
-        elif (
-            "jpeg" in content_type
-            or "jpg" in content_type
-            or filename.endswith((".jpg", ".jpeg"))
-        ):
-            ext = "jpg"
-            final_content_type = "image/jpeg"
-
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Only JPEG, PNG and WebP images are supported",
-            )
-
-        # Upload image to Supabase Storage.
-        file_path = f"complaints/{uuid.uuid4()}.{ext}"
-
-        supabase.storage.from_("complaint-images").upload(
-            file_path,
-            file_data,
-            {"content-type": final_content_type},
+        image_url = validate_and_upload_complaint_image(
+            file_data=file_data,
+            content_type=file.content_type,
+            filename=file.filename,
         )
-
-        image_url = supabase.storage.from_(
-            "complaint-images"
-        ).get_public_url(file_path)
 
         # Run vision analysis and agent processing outside the async event loop.
         def run_ai_pipeline():

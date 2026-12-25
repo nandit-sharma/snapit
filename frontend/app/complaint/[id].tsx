@@ -32,6 +32,7 @@ import {
   ThumbsDown,
   AlertCircle,
   Star,
+  Mic,
 } from 'lucide-react-native';
 import { complaintService } from '../../src/services/complaintService';
 import { feedbackService } from '../../src/services/feedbackService';
@@ -384,11 +385,19 @@ export default function ComplaintDetailScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Photo View with Badges & Location Overlay */}
         <View style={styles.imageCard}>
-          <Image
-            source={{ uri: complaint.image_url }}
-            style={styles.image}
-            resizeMode="cover"
-          />
+          {complaint.image_url ? (
+            <Image
+              source={{ uri: complaint.image_url }}
+              style={styles.image}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={[styles.image, styles.noPhotoPlaceholder]}>
+              <Mic size={36} color={colors.primaryLight} />
+              <Text style={styles.noPhotoTitle}>Voice Complaint</Text>
+              <Text style={styles.noPhotoSub}>Submitted without a photo</Text>
+            </View>
+          )}
           <View style={styles.badgesOverlay}>
             <StatusBadge status={complaint.status} />
             <SeverityBadge severity={complaint.severity} />
@@ -1013,6 +1022,21 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: 230,
+  },
+  noPhotoPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySoft,
+    gap: 6,
+  },
+  noPhotoTitle: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.primary,
+  },
+  noPhotoSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
   },
   badgesOverlay: {
     position: 'absolute',

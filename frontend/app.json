@@ -21,6 +21,7 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "CAMERA",
+        "RECORD_AUDIO",
         "READ_EXTERNAL_STORAGE",
         "WRITE_EXTERNAL_STORAGE",
         "ACCESS_FINE_LOCATION",
@@ -43,6 +44,13 @@
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "SnapIT uses your location to record the location of reported issues on campus."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "SnapIT needs access to your microphone so you can record voice complaints for transcription.",
+          "recordAudioAndroid": true
         }
       ]
     ]

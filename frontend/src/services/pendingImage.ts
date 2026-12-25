@@ -219,3 +219,38 @@ export async function getLostFoundReportRecovery(): Promise<string | null> {
   }
   return AsyncStorage.getItem(LF_REPORT_IMAGE_KEY).catch(() => null);
 }
+
+// Voice Complaint -> Submit Form handoff (in-memory so it never triggers stale restores)
+export interface PendingVoiceComplaintDraft {
+  issue_type: string;
+  description: string;
+  department_name: string;
+  department_id: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  block: string;
+  floor: string;
+  room_number: string;
+  location_id: string | null;
+  location_verified: boolean;
+  location_note?: string;
+  image_uri?: string | null;
+  image_url: string;
+  ai_analysis: any;
+  analysis_token?: string | null;
+  model_name?: string;
+  inference_time_ms?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+let pendingVoiceDraft: PendingVoiceComplaintDraft | null = null;
+
+export function setPendingVoiceComplaintDraft(draft: PendingVoiceComplaintDraft | null): void {
+  pendingVoiceDraft = draft;
+}
+
+export function consumePendingVoiceComplaintDraft(): PendingVoiceComplaintDraft | null {
+  const current = pendingVoiceDraft;
+  pendingVoiceDraft = null;
+  return current;
+}

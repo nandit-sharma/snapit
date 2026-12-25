@@ -30,12 +30,14 @@ import {
   FileText,
   Compass,
   AlertCircle,
+  Mic,
 } from 'lucide-react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { complaintService } from '../../src/services/complaintService';
 import { lostFoundService } from '../../src/services/lostFoundService';
 import { Complaint, LostFoundItem, LostFoundNotification } from '../../src/types';
 import { ComplaintCard } from '../../src/components/ComplaintCard';
+import { ComplaintVoiceAssistantModal } from '../../src/components/ComplaintVoiceAssistantModal';
 import { FeedbackModal } from '../../src/components/FeedbackModal';
 import { colors, radii, shadows, spacing, typography } from '../../src/theme';
 
@@ -53,6 +55,7 @@ export default function StudentHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [matchPopupNotif, setMatchPopupNotif] = useState<LostFoundNotification | null>(null);
+  const [voiceModalVisible, setVoiceModalVisible] = useState(false);
 
   const checkHighMatchPopup = async (notifs: LostFoundNotification[]) => {
     const highMatches = notifs.filter(
@@ -462,6 +465,31 @@ export default function StudentHomeScreen() {
           onClose={() => setMatchPopupNotif(null)}
         />
       ) : null}
+
+      {/* Floating Complaint Voice Assistant Bubble Button */}
+      <TouchableOpacity
+        activeOpacity={0.88}
+        onPress={() => setVoiceModalVisible(true)}
+        style={styles.voiceBubble}
+        accessibilityRole="button"
+        accessibilityLabel="Open Complaint Voice Assistant"
+        accessibilityHint="Record and submit a campus complaint in English"
+      >
+        <View style={styles.voiceBubbleInner}>
+          <Mic size={24} color="#FFFFFF" strokeWidth={2.3} />
+        </View>
+        <View style={styles.voiceBubbleTag}>
+          <Text style={styles.voiceBubbleTagText}>VOICE</Text>
+        </View>
+      </TouchableOpacity>
+
+      <ComplaintVoiceAssistantModal
+        visible={voiceModalVisible}
+        onClose={() => setVoiceModalVisible(false)}
+        onSubmitted={() => {
+          void loadData();
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -971,5 +999,39 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  voiceBubble: {
+    position: 'absolute',
+    right: spacing.lg,
+    bottom: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceBubbleInner: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2.5,
+    borderColor: '#60A5FA',
+    ...shadows.lg,
+  },
+  voiceBubbleTag: {
+    marginTop: -10,
+    backgroundColor: colors.primaryDark,
+    borderRadius: radii.full,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    ...shadows.sm,
+  },
+  voiceBubbleTagText: {
+    fontSize: 8.5,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+    letterSpacing: 0.7,
   },
 });

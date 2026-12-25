@@ -38,6 +38,7 @@ import {
 } from '../../src/components/FeedbackModal';
 import {
   clearDraftImageUri,
+  consumePendingVoiceComplaintDraft,
   getDraftImageUri,
   saveDraftImageUri,
   setCameraActiveFlag,
@@ -74,6 +75,11 @@ export default function SubmitComplaintScreen() {
   const [departmentId, setDepartmentId] = useState('');
   const [severity, setSeverity] = useState<string>('medium');
   const [description, setDescription] = useState('');
+  const [voiceOrigin, setVoiceOrigin] = useState(false);
+  const [locationId, setLocationId] = useState<string | null>(null);
+  const [voiceBlock, setVoiceBlock] = useState('');
+  const [voiceFloor, setVoiceFloor] = useState('');
+  const [voiceRoom, setVoiceRoom] = useState('');
 
   // Human-in-the-Loop AI feedback state
   const [feedbackRating, setFeedbackRating] = useState<AIFeedbackRating | null>(null);
@@ -102,12 +108,58 @@ export default function SubmitComplaintScreen() {
     })();
   }, []);
 
-  // Restore a pending camera result when returning to this screen
+  // Restore a pending voice draft or camera result when returning to this screen
   useFocusEffect(
     useCallback(() => {
       let active = true;
 
-      const restorePendingImage = async () => {
+      const restorePendingState = async () => {
+        // Check voice assistant handoff first so it populates the complaint form automatically.
+        const voiceDraft = consumePendingVoiceComplaintDraft();
+        if (active && voiceDraft) {
+          setVoiceOrigin(true);
+          setErrorMessage('');
+          if (voiceDraft.image_uri) {
+            setImageUri(voiceDraft.image_uri);
+          } else if (voiceDraft.image_url) {
+            setImageUri(voiceDraft.image_url);
+          } else {
+            setImageUri(null);
+          }
+          if (voiceDraft.latitude !== null && voiceDraft.latitude !== undefined) {
+            setLatitude(voiceDraft.latitude);
+          }
+          if (voiceDraft.longitude !== null && voiceDraft.longitude !== undefined) {
+            setLongitude(voiceDraft.longitude);
+          }
+          setIssueType(voiceDraft.issue_type || '');
+          setDepartmentName(voiceDraft.department_name || 'General Maintenance');
+          setDepartmentId(voiceDraft.department_id || '');
+          setSeverity(String(voiceDraft.severity || 'medium').toLowerCase());
+          setDescription(voiceDraft.description || '');
+          setLocationId(voiceDraft.location_id || null);
+          setVoiceBlock(voiceDraft.block || '');
+          setVoiceFloor(voiceDraft.floor || '');
+          setVoiceRoom(voiceDraft.room_number || '');
+          setAnalysisResult({
+            image_url: voiceDraft.image_url || '',
+            department_id: voiceDraft.department_id || '',
+            department_name: voiceDraft.department_name || 'General Maintenance',
+            ai_analysis: voiceDraft.ai_analysis,
+            analysis_token: voiceDraft.analysis_token || undefined,
+            model_name: voiceDraft.model_name,
+            inference_time_ms: voiceDraft.inference_time_ms ?? null,
+          });
+          // Fetch departments list for validation when editing
+          complaintService
+            .getDepartments()
+            .then((list) => {
+              if (active && list) setDepartments(list);
+            })
+            .catch(() => {});
+          return;
+        }
+
         try {
           const uri = await getDraftImageUri();
 
@@ -124,7 +176,7 @@ export default function SubmitComplaintScreen() {
         }
       };
 
-      restorePendingImage();
+      restorePendingState();
 
       return () => {
         active = false;
@@ -164,25 +216,14 @@ export default function SubmitComplaintScreen() {
     setDepartmentId('');
     setSeverity('medium');
     setDescription('');
+    setVoiceOrigin(false);
+    setLocationId(null);
+    setVoiceBlock('');
+    setVoiceFloor('');
+    setVoiceRoom('');
     setFeedbackRating(null);
     setFeedbackComment('');
   };
-
-  // Detect live edits vs original AI prediction (display only; backend computes authoritative diff)
-  const getEditedFieldLabels = (): string[] => {
-    if (!analysisResult) return [];
-    const orig = analysisResult.original_prediction || analysisResult.ai_analysis || {};
-    const edited: string[] = [];
-    const norm = (v: any) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
-    if (norm(issueType) !== norm(orig.issue || orig.issue_type)) edited.push('Issue Type');
-    if (norm(departmentName) !== norm(orig.department_name || orig.category || orig.department)) {
-      edited.push('Department');
-    }
-    if (norm(severity) !== norm(orig.severity || 'medium')) edited.push('Severity');
-    if (norm(description) !== norm(orig.description)) edited.push('Description');
-    return edited;
-  };
-  const editedFieldLabels = getEditedFieldLabels();
 
   // Camera
   const pickFromCamera = async () => {
@@ -455,7 +496,7 @@ export default function SubmitComplaintScreen() {
   const handleSubmit = async () => {
     setErrorMessage('');
 
-    if (!imageUri || !analysisResult?.image_url) {
+    if (!analysisResult || (!voiceOrigin && (!imageUri || !analysisResult?.image_url))) {
       setErrorMessage(
         'Please select an image and analyze it before submitting.'
       );
@@ -498,13 +539,27 @@ export default function SubmitComplaintScreen() {
     try {
       const gps = await captureGPSLocation();
 
+      const aiAnalysisPayload = voiceOrigin
+        ? {
+            ...(analysisResult.ai_analysis || {}),
+            voice_details: {
+              ...(analysisResult.ai_analysis?.voice_details || {}),
+              block: voiceBlock.trim() || null,
+              floor: voiceFloor.trim() || null,
+              room_number: voiceRoom.trim() || null,
+              location_id: locationId,
+            },
+          }
+        : analysisResult.ai_analysis;
+
       const result = await complaintService.submitComplaint({
-        image_url: analysisResult.image_url,
+        image_url: analysisResult.image_url || '',
         department_id: selectedDepartmentId,
+        location_id: locationId || null,
         issue_type: issueType.trim(),
         description: description.trim(),
         severity: severity.toLowerCase(),
-        ai_analysis: analysisResult.ai_analysis,
+        ai_analysis: aiAnalysisPayload,
         latitude: gps.latitude,
         longitude: gps.longitude,
         analysis_token: analysisResult.analysis_token,
@@ -701,8 +756,8 @@ export default function SubmitComplaintScreen() {
             </View>
 
             <Text style={styles.aiInfoDescription}>
-              Analyze your photograph using AI. Review and edit the
-              detected issue before submitting your complaint.
+              Analyze your photograph using AI. Review the detected description
+              and share optional feedback before submitting your complaint.
             </Text>
           </View>
 
@@ -742,7 +797,7 @@ export default function SubmitComplaintScreen() {
             />
           )}
 
-          {/* Editable AI Results */}
+          {/* Read-only AI Analysis Description + Feedback */}
           {analysisResult ? (
             <View style={styles.analysisCard}>
               <View style={styles.analysisHeader}>
@@ -752,64 +807,98 @@ export default function SubmitComplaintScreen() {
                 </Text>
               </View>
               <Text style={styles.editHint}>
-                Review the AI predictions. You can edit these details
-                before submitting.
+                {voiceOrigin
+                  ? 'Pre-filled from your voice conversation. Review or adjust any field before submitting.'
+                  : 'Review the description generated by AI before submitting your complaint.'}
               </Text>
 
-              <Text style={styles.fieldLabel}>Issue Type</Text>
-              <TextInput
-                value={issueType}
-                onChangeText={setIssueType}
-                placeholder="Enter issue type"
-                style={styles.textInput}
-              />
+              {voiceOrigin ? (
+                <>
+                  <Text style={styles.fieldLabel}>Issue Type</Text>
+                  <TextInput
+                    value={issueType}
+                    onChangeText={setIssueType}
+                    placeholder="Issue type"
+                    style={styles.textInput}
+                  />
 
-              <Text style={styles.fieldLabel}>Department</Text>
-              <TextInput
-                value={departmentName}
-                onChangeText={setDepartmentName}
-                placeholder="Enter department name"
-                style={styles.textInput}
-              />
+                  <Text style={styles.fieldLabel}>Department</Text>
+                  <TextInput
+                    value={departmentName}
+                    onChangeText={setDepartmentName}
+                    placeholder="Department"
+                    style={styles.textInput}
+                  />
 
-              <Text style={styles.fieldLabel}>Severity</Text>
-              <View style={styles.severityRow}>
-                {SEVERITIES.map((item) => {
-                  const selected =
-                    severity.toLowerCase() === item;
-
-                  return (
-                    <TouchableOpacity
-                      key={item}
-                      onPress={() => setSeverity(item)}
-                      style={[
-                        styles.severityButton,
-                        selected && styles.severityButtonSelected,
-                      ]}
-                    >
-                      <Text
+                  <Text style={styles.fieldLabel}>Severity</Text>
+                  <View style={styles.ratingRow}>
+                    {SEVERITIES.map((sev) => (
+                      <TouchableOpacity
+                        key={sev}
+                        onPress={() => setSeverity(sev)}
                         style={[
-                          styles.severityButtonText,
-                          selected &&
-                            styles.severityButtonTextSelected,
+                          styles.ratingPill,
+                          severity === sev && {
+                            backgroundColor: colors.primary,
+                            borderColor: colors.primary,
+                          },
                         ]}
                       >
-                        {item.toUpperCase()}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                        <Text
+                          style={[
+                            styles.ratingPillText,
+                            severity === sev && styles.ratingPillTextActive,
+                          ]}
+                        >
+                          {sev.toUpperCase()}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
 
-              <Text style={styles.fieldLabel}>Description</Text>
-              <TextInput
-                value={description}
-                onChangeText={setDescription}
-                placeholder="Describe the campus issue"
-                multiline
-                textAlignVertical="top"
-                style={[styles.textInput, styles.descriptionInput]}
-              />
+                  <Text style={styles.fieldLabel}>Block / Building</Text>
+                  <TextInput
+                    value={voiceBlock}
+                    onChangeText={setVoiceBlock}
+                    placeholder="e.g., Lab Block A"
+                    style={styles.textInput}
+                  />
+
+                  <Text style={styles.fieldLabel}>Floor</Text>
+                  <TextInput
+                    value={voiceFloor}
+                    onChangeText={setVoiceFloor}
+                    placeholder="e.g., 2nd floor (optional)"
+                    style={styles.textInput}
+                  />
+
+                  <Text style={styles.fieldLabel}>Room Number</Text>
+                  <TextInput
+                    value={voiceRoom}
+                    onChangeText={setVoiceRoom}
+                    placeholder="e.g., 203"
+                    style={styles.textInput}
+                  />
+
+                  <Text style={styles.fieldLabel}>Description</Text>
+                  <TextInput
+                    value={description}
+                    onChangeText={setDescription}
+                    multiline
+                    textAlignVertical="top"
+                    style={[styles.textInput, styles.feedbackCommentInput]}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.fieldLabel}>Description</Text>
+                  <View style={styles.readOnlyBox}>
+                    <Text style={styles.readOnlyText} selectable>
+                      {description || 'No description generated.'}
+                    </Text>
+                  </View>
+                </>
+              )}
 
               {analysisResult.ai_analysis?.confidence !== undefined ||
               analysisResult.inference_time_ms != null ? (
@@ -833,16 +922,6 @@ export default function SubmitComplaintScreen() {
                     ? `Analyzed in ${(analysisResult.inference_time_ms / 1000).toFixed(1)}s`
                     : ''}
                 </Text>
-              ) : null}
-
-              {/* Auto-detected edits notice */}
-              {editedFieldLabels.length > 0 ? (
-                <View style={styles.correctionBanner}>
-                  <AlertCircle size={15} color={colors.amber} />
-                  <Text style={styles.correctionBannerText}>
-                    Edits detected ({editedFieldLabels.join(', ')}). Your corrections will be saved automatically with the original AI prediction for review.
-                  </Text>
-                </View>
               ) : null}
 
               {/* Human-in-the-Loop AI Prediction Feedback */}
@@ -927,17 +1006,15 @@ export default function SubmitComplaintScreen() {
                   </TouchableOpacity>
                 </View>
 
-                {feedbackRating ? (
-                  <TextInput
-                    value={feedbackComment}
-                    onChangeText={setFeedbackComment}
-                    placeholder="Optional comment about the AI prediction (e.g. wrong department or severity)..."
-                    multiline
-                    maxLength={1500}
-                    textAlignVertical="top"
-                    style={[styles.textInput, styles.feedbackCommentInput]}
-                  />
-                ) : null}
+                <TextInput
+                  value={feedbackComment}
+                  onChangeText={setFeedbackComment}
+                  placeholder="Optional remark about the AI analysis..."
+                  multiline
+                  maxLength={1500}
+                  textAlignVertical="top"
+                  style={[styles.textInput, styles.feedbackCommentInput]}
+                />
               </View>
 
               <Button
@@ -1184,55 +1261,24 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     fontSize: typography.sizes.sm,
   },
-  descriptionInput: {
-    minHeight: 100,
-  },
-  severityRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  severityButton: {
+  readOnlyBox: {
+    backgroundColor: colors.surfaceAlt,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
     borderRadius: radii.md,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    minHeight: 88,
   },
-  severityButtonSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  severityButtonText: {
-    color: colors.textSecondary,
-    fontSize: typography.sizes.xs,
-    fontWeight: typography.weights.semibold,
-  },
-  severityButtonTextSelected: {
-    color: '#FFFFFF',
+  readOnlyText: {
+    color: colors.textPrimary,
+    fontSize: typography.sizes.sm,
+    lineHeight: 20,
   },
   confidenceText: {
     color: colors.textSecondary,
     fontSize: typography.sizes.xs,
     marginTop: spacing.md,
-  },
-  correctionBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.xs + 2,
-    backgroundColor: colors.amberBg,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: radii.md,
-    padding: spacing.sm + 2,
-    marginTop: spacing.md,
-  },
-  correctionBannerText: {
-    flex: 1,
-    fontSize: typography.sizes.xs,
-    color: '#92400E',
-    lineHeight: 17,
   },
   hitlSection: {
     marginTop: spacing.md,
